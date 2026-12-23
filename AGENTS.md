@@ -17,7 +17,7 @@ Expect two intentional SystemFs rejections followed by successful explicit grant
 - `wire/` validates the bounded line protocol. `kernel/` owns the finite transition function. Preserve `caps: []` and empty test grants for both. `boundary/` and `probe/` check the consumer and integration edges.
 - `relay/` launches the chosen executable and owns the synthetic fixture. Never launch a real tool during replay, diff, fork, frame or verification. A child runs with the caller's OS authority. Use only disposable local fixtures in tests.
 - `store/` owns tape creation, commits, hash checks and parent links. Commit intent and grant consumption before dispatch. Commit outcomes before releasing replies. An unanswered write stays unknown. Never restore authority on a branch. Keep protocol payloads, IDs, paths and diagnostics out of the tape. Only public discovery labels may survive.
-- `viewer/` consumes projected rows. Preserve text markers, monochrome frames and keyboard navigation. `witness/` checks the production reducer. Keep planted faults out of the live path. `timing/` holds the separate profiling drivers.
+- `viewer/` consumes projected rows. Preserve text markers, monochrome frames and keyboard navigation. `witness/` checks the production reducer. `proofcli/` provides the standalone replay command. Keep planted faults out of the live path. `timing/` holds the separate profiling drivers.
 
 ## Recovery
 

@@ -1,0 +1,6 @@
+Package {
+    name: "proofcli"
+    deps: [Dep { name: "witness", caps: [.Stdio] }]
+    src: "."
+    caps: [.Env, .Process, .Stdio]
+}

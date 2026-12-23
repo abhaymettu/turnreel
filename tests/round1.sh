@@ -14,7 +14,7 @@ git status --porcelain
 shasum -a 256 package.lock kernel/main.blood
 blood check --all-errors
 mkdir -p dist
-blood build witness.main --release -o ./dist/witness
+blood build proofcli.main --release -o ./dist/witness
 ./dist/witness > "$scratch/proof"
 cat "$scratch/proof"
 token=$(awk '/^mutant=refund / {print $NF}' "$scratch/proof")

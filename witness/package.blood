@@ -1,6 +1,6 @@
 Package {
     name: "witness"
     src: "."
-    caps: [.Stdio, .Env, .Process]
+    caps: [.Stdio]
     deps: [Dep { name: "kernel" }, Dep { name: "verify", source: .Blood }]
 }

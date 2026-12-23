@@ -6,7 +6,7 @@ Package {
     deps: [
         Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
         Dep { name: "viewer", caps: [.Env], allow_ffi: true }
-        Dep { name: "witness", caps: [.Stdio, .Env, .Process] }
+        Dep { name: "witness", caps: [.Stdio] }
         Dep { name: "relay", caps: [.Clock, .Fs, .Stdio, .Random, .Env, .Process] }
         Dep { name: "store", caps: [.Clock, .Fs, .Stdio, .Random, .Env] }
     ]

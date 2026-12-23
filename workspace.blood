@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.20"
-    members: ["wire", "kernel", "boundary", "probe", "witness", "store", "relay", "viewer", "timing", "direct", "wrapped", "app"]
+    members: ["wire", "kernel", "boundary", "probe", "witness", "proofcli", "store", "relay", "viewer", "timing", "direct", "wrapped", "app"]
 }

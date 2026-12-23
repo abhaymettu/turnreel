@@ -53,7 +53,7 @@ impl verify.Model<Seen, u64> for Guard {
     }
 }
 
-fn replay(token: str) -> bool {
+pub fn replay(token: str) -> bool {
     if token.len() > 1024 { return false }
     let decoded: Option<std.tape.Replay> = try std.tape.decode_token(token)
     let .Some(r) = decoded else { return false }
@@ -94,12 +94,4 @@ pub fn prove() -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
     if !replay(token) { return false }
     std.sys.Stdio.write_out("mutant=refund failure=one_shot shortest=8 steps=${steps} turnreel-trace-v1 ${token}\n")?
     true
-}
-
-pub fn main() needs { std.sys.Stdio, std.sys.Env, std.sys.Process } {
-    let args = std.os.args()
-    if args.len() == 2 && args[0] == "replay" {
-        if replay(args[1]) { return }
-    } else if args.len() == 0 && (prove() ?? false) { return }
-    std.sys.Process.exit(1)
 }
