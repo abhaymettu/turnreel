@@ -1,0 +1,7 @@
+Workspace {
+    toolchain: "0.0.20"
+    members: ["wire", "kernel", "boundary", "probe"]
+    grants: [
+        Grant { via: ["tui", "terminal"], caps: [.Env], allow_ffi: true }
+    ]
+}

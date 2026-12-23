@@ -1,0 +1,7 @@
+Package {
+    name: "wire"
+    src: "."
+    caps: []
+    test_caps: []
+    deps: [Dep { name: "jsonrpc", source: .Blood }]
+}

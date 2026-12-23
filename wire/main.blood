@@ -1,0 +1,8 @@
+namespace wire
+
+pub fn valid(frame: [u8]) -> bool {
+    match (try jsonrpc.parse_message_bytes(frame)) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}

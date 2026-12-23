@@ -1,0 +1,9 @@
+.blood/
+dist/
+target/
+*.db
+*.db-*
+*.sqlite*
+.DS_Store
+
+__pycache__/

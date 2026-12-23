@@ -1,0 +1,6 @@
+namespace boundary
+
+test "consumer requires no host services" {
+    assert kernel.permitted(wire.valid(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"), false)
+    assert !kernel.permitted(wire.valid(b"{}"), false)
+}

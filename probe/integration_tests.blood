@@ -1,0 +1,19 @@
+namespace probe
+
+test "four packages and pure application boundary" {
+    let frame = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+    assert kernel.permitted(wire.valid(frame), false)
+    assert !kernel.permitted(wire.valid(b"{"), false)
+    let screen = tui.TestApp.new_mono<u64>(40, 12)
+    assert screen.ansi_len() == 0
+    verify.property(seed: 42, trials: 16) { mut t =>
+        let valid = t.pick(2) == 1
+        !kernel.permitted(valid, true)
+    }
+    provide { std.sys.MemFs } {
+        let db = bsqlite.Database.open_rw("/probe.db")?
+        defer bsqlite.Database.close(move db)
+        let _ = db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE calls(n INTEGER PRIMARY KEY)")?
+        assert db.exec_params("INSERT INTO calls VALUES(?)", [bsqlite.OwnedVal.Int(1)])? == 1
+    }
+}

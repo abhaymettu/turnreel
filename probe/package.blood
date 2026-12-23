@@ -1,0 +1,12 @@
+Package {
+    name: "probe"
+    src: "."
+    caps: [.Env, .Clock, .Fs, .Stdio, .Random]
+    deps: [
+        Dep { name: "wire" }
+        Dep { name: "kernel" }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "verify", source: .Blood }
+        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
+    ]
+}

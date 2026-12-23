@@ -1,0 +1,7 @@
+Package {
+    name: "boundary"
+    src: "."
+    caps: []
+    test_caps: []
+    deps: [Dep { name: "wire" }, Dep { name: "kernel" }]
+}
