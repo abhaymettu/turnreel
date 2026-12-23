@@ -40,11 +40,13 @@ HOME="$tape" "$app" show demo check
 
 Press **g** to jump to the spent grant, **d** for the first change, **j/k** to move or **[** to step back. **f** previews a fork from A, **Enter** saves it and **q** exits. Use `NO_COLOR=1` for monochrome. Piped output is a plain frame. For an exact frame at the divergence, run `HOME="$tape" "$app" frame 1 2 40 12 d`.
 
+Run `dist/turnreel --help` for the command list. Invoke the demo with an explicit path such as `dist/turnreel demo` so it can launch its own fixture.
+
 Run IDs are local to one tape. `latest` selects the last original recording, `demo` the last guarded fixture and `check` the newest fork. Use numbers to keep a comparison stable. A fork shares its prefix and carries no approval. For recorded servers use `--next stop` to see how much of the run would be omitted.
 
 ## Recording overhead
 
-On one Mac arm64 run, the difference between recorded and direct call latency was **0.580 ms at p50, 1.446 ms at p95 and 2.428 ms at p99**. Each path handled 10,000 timed 1 KiB requests over open local sessions. The release binary was 5,858,085 bytes. See [measurements and limits](STATUS.md#full-application-on-mac) and [how to reproduce them](tests/README.md#timing).
+On one Mac arm64 run, the difference between recorded and direct call latency was **0.594 ms at p50, 1.703 ms at p95 and 2.784 ms at p99**. Each path handled 10,000 timed 1 KiB requests over open local sessions. The release binary was 5,841,493 bytes. See [measurements and limits](STATUS.md#full-application-on-mac) and [how to reproduce them](tests/README.md#timing).
 
 ## Record a local server
 

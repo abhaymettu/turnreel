@@ -1,8 +1,10 @@
 # Turnreel · experimental
 
-**December 23, 2026 Central.** Round 2 implementation `f10f7749a40a50bdc80ed685eb07cb8ccd7689e1`, macOS 27.2.1 arm64, Apple clang 21.0.0, `blood 0.0.20 (#9858feae, store vintage #c0ae8ad1)`. Both release builds passed the synthetic relay, owned demo and process-kill checks. Use only for local experiments with cooperative peers and disposable data. No independent review yet.
+**December 23, 2026 Central.** Source revision `fe1d28bf331a37d0ccb2e36ef04cd96e574ef88b`, macOS 27.2.1 arm64, Apple clang 21.0.0, `blood 0.0.20 (#9858feae, store vintage #c0ae8ad1)`. Both release builds passed the synthetic relay, owned demo and process-kill checks. Use only for local experiments with cooperative peers and disposable data.
 
 **Most important limit.** An ordinary server can act and lose its reply. The recorder marks the result unknown. An ordinary retry can act twice. Only the bundled demo owns a one-shot dispatch channel. Never use this build to approve or protect real work.
+
+An independent review of `d5235c5` reproduced the proof, crash recovery, offline behavior and terminal checks. It requested changes to licensing, documentation and first-run behavior. The [local checks](tests/README.md#quick-checks) exercise the revised CLI, permissions and terminal behavior.
 
 ## What works
 
@@ -14,7 +16,7 @@
 
 ## Linux x86_64
 
-A fresh source bundle of the implementation above passed `tests/linux.sh` on Linux 7.0.0-38-generic, glibc 2.36, Debian Clang and lld 19.1.7, Blood 0.0.20 (#46d1449e, store vintage #c0ae8ad1). The 6,336,624-byte release executable lists libc.so.6 and libm.so.6. The smoke run covered dependency verification, capability controls, model and refund witness, parity, metadata markers, SIGKILL and reopen, history, six tampered copies and all three monochrome frames. The standalone proof command also built and replayed the eight-step token. The independent fixture hash chain and witness matched the Mac. Interactive PTY behavior, size optimization and timing on Linux remain unmeasured. For the required toolchain and command see [Linux checks](tests/README.md#linux).
+The previous implementation at `f10f774` passed `tests/linux.sh` on Linux 7.0.0-38-generic, glibc 2.36, Debian Clang and lld 19.1.7, Blood 0.0.20 (#46d1449e, store vintage #c0ae8ad1). The 6,336,624-byte release executable lists libc.so.6 and libm.so.6. The smoke run covered dependency verification, capability controls, model and refund witness, parity, metadata markers, SIGKILL and reopen, history, six tampered copies and all three monochrome frames. The standalone proof command also built and replayed the eight-step token. The independent fixture hash chain and witness matched the Mac. Interactive PTY behavior, size optimization and timing on Linux remain unmeasured. For the required toolchain and command see [Linux checks](tests/README.md#linux).
 
 ## Offline behavior
 
@@ -26,17 +28,17 @@ The monochrome viewer and non-TTY fallback share one renderer. The tests compare
 
 ## Known broken and fault ledger
 
-All entries apply to the Mac toolchain above. The maintainer owns each fix. Local evidence is in the corresponding Round 1 and Round 2 check logs. Independent retest is pending.
+All entries apply to the Mac toolchain above. To reproduce the checks, run `./tests/round2.sh` in a clean checkout after `blood pkg fetch`. See [the full procedure](tests/README.md#complete-mac-run).
 
-1. **Open · size budget missed.** Build with each flag set below and run `wc -c`. The original goal was under 1,000,000 bytes. Even the earlier CLI exceeded 4 MB. The size target is retired. Keep the database, validation and sync settings intact. Evidence in release sizes and dependencies.
-2. **Fixed · permissive file creation.** In a fresh temporary HOME with `umask 022`, run `demo`. Expected refusal before a tape or child exists. A development build wrote mode 0644 files inside the 0700 directory and refused them on replay. The fix probes creation mode with an empty exclusive sibling before opening the tape and rechecks files before recording. Both releases refused the mask with no tape, refused a shared directory and refused a symlinked sidecar. Fixed in `4037613`, retested Dec 23. Evidence in the fixture privacy checks.
-3. **Fixed · PRAGMA readback.** Calling `db.query("PRAGMA journal_mode")` in the development baseline returned `Error.Sql { at: 0 }` instead of a row. Measurement stopped. Use prepared statements, copy the column while live and finish against the owning database. Fixed in `4037613`, retested Dec 23 with the 200-commit run. Evidence in development diagnostics and release WAL readback. No upstream compiler defect established.
+1. **Open · size budget missed.** Build with each flag set below and run `wc -c`. The original goal was under 1,000,000 bytes. Even the earlier CLI exceeded 4 MB. The size target is retired. Keep the database, validation and sync settings intact. See [build sizes](#launch-and-first-reply).
+2. **Fixed · permissive file creation.** In a fresh temporary HOME with `umask 022`, run `demo`. Expected refusal before a tape or child exists. A development build wrote mode 0644 files inside the 0700 directory and refused them on replay. The fix probes creation mode with an empty exclusive sibling before opening the tape and rechecks files before recording. The current build also probes before creating a new directory. With `umask 022` a fresh HOME stays empty and an existing directory survives. `tests/fixture.py` also checks a shared directory and a symlinked sidecar.
+3. **Fixed · PRAGMA readback.** Calling `db.query("PRAGMA journal_mode")` in the development baseline returned `Error.Sql { at: 0 }` instead of a row. Measurement stopped. Use prepared statements, copy the column while live and finish against the owning database. Fixed in `4037613`, retested Dec 23 with the 200-commit run. Run `./tests/smoke.sh` to inspect the live settings. No upstream compiler defect established.
 4. **Fixed · Ctrl-C during preview.** In a PTY run `show 1 2` on a fresh demo, press g and f, then Ctrl-C. The first viewer intercepted the modified key, redrew and stayed open past the eight-second test timeout. Return unhandled modifiers to the default runtime handler. Fixed in `c512a94`, retested Dec 23 by `tests/terminal.py`. Darwin sets PENDIN when canonical mode resumes, so the test sends a line and checks that the pending bit clears too.
 5. **Fixed · standalone proof build.** At `bb297d2`, `blood check` passed but `blood build witness.main --release` refused line 99 with `unsupported generics`. A fresh copy and a different workspace order both reproduced it. `f10f774` gives the standalone command its own entry package. Both the app and `proofcli.main` call the same witness, now granted only Stdio. The standalone binary accepts the eight-step token and rejects the altered token. The compiler's underlying cause is unknown.
 
 ## Full application on Mac
 
-Release build including the relay, SQLite, viewer and proof. One Mac run under shared system load. See [the timing protocol](tests/README.md#timing) for the commands and corpus. Each percentile uses nearest rank.
+One clean source archive built with the relay, SQLite, viewer and proof. The Mac was under shared system load. Executable sizes describe this build and can vary between builds. See [the timing protocol](tests/README.md#timing) for the commands and corpus. Each percentile uses nearest rank.
 
 ### Warm tool calls
 
@@ -44,11 +46,11 @@ Ten paired sessions with alternating order. Each connection completed setup and 
 
 | Path | p50 ms | p95 ms | p99 ms |
 |---|---:|---:|---:|
-| Direct | 0.010791 | 0.018500 | 0.024583 |
-| Recorded | 0.591000 | 1.464333 | 2.453042 |
-| Difference | 0.580209 | 1.445833 | 2.428459 |
+| Direct | 0.010625 | 0.018000 | 0.026583 |
+| Recorded | 0.604417 | 1.721333 | 2.810125 |
+| Difference | 0.593792 | 1.703333 | 2.783542 |
 
-The median within-pair p95 difference was 1.430 ms. Resampling the ten pairs gave a 95% percentile interval of 0.785 to 1.640 ms. This describes repeated local inspect calls on one machine. The separate Blood profile compares whole four-frame commands including startup and shutdown. Its verified transcript establishes parity. Host load made the development timing comparison inconclusive.
+The median within-pair p95 difference was 1.738 ms. Resampling the ten pairs gave a 95% percentile interval of 1.565 to 1.873 ms. This describes repeated local inspect calls on one machine. The separate Blood profile compares whole four-frame commands including startup and shutdown. Its verified transcript establishes parity. Host load made the development timing comparison inconclusive.
 
 ### Launch and first reply
 
@@ -56,8 +58,8 @@ Each row includes 100 successful launches in a fresh HOME, with a new tape, the 
 
 | Build | File bytes | Separate strip -x bytes | p50 ms | p95 ms | p99 ms |
 |---|---:|---:|---:|---:|---:|
-| --release | 5,858,085 | 5,858,117 | 39.049 | 70.462 | 122.704 |
-| --release --opt z | 4,604,215 | 4,604,247 | 39.357 | 57.011 | 73.814 |
+| --release | 5,841,493 | 5,841,525 | 36.909 | 44.001 | 46.018 |
+| --release --opt z | 4,604,231 | 4,604,263 | 37.499 | 43.304 | 45.696 |
 
 ### WAL commit
 
@@ -65,10 +67,10 @@ The release build timed 100 COMMITs per phase on an open database. Settings read
 
 | Phase | p50 ns | p95 ns | p99 ns |
 |---|---:|---:|---:|
-| Intent | 409,208 | 557,042 | 781,167 |
-| Outcome | 398,000 | 498,750 | 526,250 |
+| Intent | 177,250 | 465,875 | 540,833 |
+| Outcome | 179,334 | 462,250 | 512,667 |
 
-## Round 1 baseline measurements
+## Earlier CLI measurements
 
 The earlier app at `4037613` did not embed the viewer or proof. Keep these measurements separate from the full application.
 
@@ -105,4 +107,4 @@ The only planted fault refunds an unsettled grant on reopen. Its shortest one-sh
 
 ## Unverified
 
-Real agent integration, third-party server compatibility, independent blind review, additional authority controls, the full crash matrix, power loss, stalled writes, concurrent access, fuzz campaigns and other mutants remain open. The single-writer implementation validates the full ancestry before branching. It has no constant-time navigation guarantee. Long tapes, terminal accessibility outside the tested sizes, fullfsync, larger warm workloads and cross-machine performance remain unmeasured.
+Real agent integration, third-party server compatibility, additional authority controls, the full crash matrix, power loss, stalled writes, concurrent access, fuzz campaigns and other mutants remain open. The single-writer implementation validates the full ancestry before branching. It has no constant-time navigation guarantee. Long tapes, terminal accessibility outside the tested sizes, fullfsync, larger warm workloads and cross-machine performance remain unmeasured.

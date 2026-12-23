@@ -7,6 +7,20 @@ disposable workspace. Each core package must accept a test using a provided
 memory filesystem, then reject the same source changing only that layer to
 the OS filesystem. A syntax error or missing dependency fails the control.
 
+## Quick checks
+
+After building from the [README](../README.md), run these commands from the checkout root.
+
+```sh
+./dist/turnreel --help
+python3 -B tests/cli.py ./dist/turnreel
+python3 -B tests/fixture.py ./dist/turnreel
+python3 -B tests/terminal.py ./dist/turnreel
+./tests/smoke.sh
+```
+
+The CLI test checks help and error exits, a bare executable name, explicit relative demo startup and rejection of a relative server path. The fixture test requires a fresh HOME to stay empty under `umask 022`. The terminal test checks color with empty `NO_COLOR`, monochrome with `NO_COLOR=1` and restoration after exit. The smoke script prints a short WAL sample and the first replay rows.
+
 ## Frozen baseline protocol
 
 Measure the CLI build on Darwin arm64 with the same SDK, checkout and link
@@ -20,7 +34,7 @@ its child. Use a fresh tape, the same absolute fixture path, no warmup and
 no background client. Alternate order by pair. This includes process startup,
 database setup and the first exchange with a warm OS cache. Do not label it
 disk-cold or subtract a guessed cost. Report nearest-rank p50, p95, p99
-and every failure. Keep raw samples in private audit evidence.
+and every failure. The driver prints every sample in nanoseconds before its summary.
 
 Use the real store and an already-open database to time at least 100 individual
 intent and 100 outcome COMMITs with the monotonic clock, separately by phase.
@@ -61,8 +75,20 @@ markers only. The black-box driver expects HOME to select an isolated root and
 Use `./tests/round1.sh` after the integration probe. It builds the witness
 and both application variants, runs the two independent clients on each,
 measures release commits and runs the balanced first-reply experiment.
-Keep stdout and stderr together. The script prints compiler and host versions,
-source revision and dirty paths, release dependencies, hashes and samples.
+The script prints compiler and host versions, source revision and dirty paths,
+release dependencies, hashes and samples. To save a full Mac run outside the
+checkout and check both executable sizes, use a clean Git checkout and run
+
+```sh
+umask 077
+blood pkg fetch
+results=$(mktemp)
+./tests/round2.sh >"$results" 2>&1 && tail -1 "$results"
+wc -c dist/turnreel dist/turnreel-z
+```
+
+The last line of a successful run is `PASS Round 2 Mac checks`. Read the raw
+samples and diagnostics with `less "$results"`.
 
 `fixture.py` checks the native fixture separately, independently reconstructs
 the demo's hash chain and grant from a quiescent copy, and verifies rejection
