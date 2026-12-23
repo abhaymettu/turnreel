@@ -55,3 +55,17 @@ only a test driver. The startup experiment uses the release executable's
 `fixture` subcommand as its child in both arms. Test data contains synthetic
 markers only. The black-box driver expects HOME to select an isolated root and
 `replay latest` to open the newest recording under it.
+
+## Complete Mac run
+
+Use `./tests/round1.sh` after the integration probe. It builds the witness
+and both application variants, runs the two independent clients on each,
+measures release commits and runs the balanced first-reply experiment.
+Keep stdout and stderr together. The script prints compiler and host versions,
+source revision and dirty paths, release dependencies, hashes and samples.
+
+`fixture.py` checks the native fixture separately, independently reconstructs
+the demo's hash chain and grant from a quiescent copy, and verifies rejection
+after a grant alteration on that copy. The crash test in `blackbox.py` kills
+the live recorder and cleans up its peer process group separately. That test
+does not measure orphan cleanup by the recorder itself.
