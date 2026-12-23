@@ -85,7 +85,11 @@ def check_peer(home):
 def privacy(home):
     root = home / ".turnreel"
     run(home, "demo", mask=0o022, status=1)
-    check(not list(root.iterdir()), "created tape under unsafe mask")
+    check(not list(home.iterdir()), "left a directory or probe under unsafe mask")
+    root.mkdir(mode=0o700)
+    run(home, "demo", mask=0o022, status=1)
+    check(root.is_dir() and not list(root.iterdir()), "changed an existing directory")
+    print("PASS umask 022 left fresh HOME empty and preserved existing directory")
     root.chmod(0o755)
     run(home, "demo", status=1)
     root.chmod(0o700)

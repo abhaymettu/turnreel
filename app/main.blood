@@ -1,25 +1,68 @@
 namespace app
 
+const USAGE: str = """
+Usage: turnreel COMMAND
+
+  demo                          Try a lost publish reply and a blocked retry
+  record -- /abs/exe [ARG...]   Record a serial MCP stdio session
+  replay [RUN]                  Read a tape offline
+  rewind RUN@ROW                Stop at a recorded row
+  fork RUN@ROW [--next stop|status]
+  diff RUN RUN                  Find the first recorded change
+  show RUN [RUN]                Browse one run or compare two
+  frame RUN RUN|- COLS ROWS KEYS
+  verify                        Check the one-shot model and its mutant
+
+RUN is a number, latest, demo or check. Only the demo guards a publish.
+Try: umask 077 && ./dist/turnreel demo
+
+"""
+
+fn usage() -> u8 needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_err_bytes(USAGE)
+    2
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     std.sys.Process.ignore_sigpipe()
     let args = std.os.args()
-    if args.len() == 1 && args[0] == "fixture" { return relay.fixture() }
-    if args.len() == 1 && args[0] == "demo" && relay.demo() && (witness.prove() ?? false) { return 0 }
-    if args.len() >= 3 && args[0] == "record" && relay.record(args) { return 0 }
-    if args.len() == 1 && args[0] == "bench-wal" {
+    if args.len() == 0 { return usage() }
+    let cmd = args[0]
+    if args.len() == 1 && (cmd == "--help" || cmd == "-h" || cmd == "help") {
+        return if output(USAGE) { 0 } else { 1 }
+    }
+    if args.len() == 1 && cmd == "fixture" { return relay.fixture() }
+    if args.len() == 1 && cmd == "demo" {
+        if !relay.demo() {
+            let _ = try std.sys.Stdio.write_err_bytes("turnreel: demo requires an explicit path, a writable HOME and umask 077. Try: umask 077 && ./dist/turnreel demo\n")
+            return 1
+        }
+        return if witness.prove() ?? false { 0 } else { 1 }
+    }
+    if cmd == "record" {
+        if args.len() < 3 || args[1] != "--" || !args[2].starts_with("/") { return usage() }
+        if relay.record(args) { return 0 }
+        let _ = try std.sys.Stdio.write_err_bytes("turnreel: recording failed. Check the server, MCP messages and tape permissions.\n")
+        return 1
+    }
+    if args.len() == 1 && cmd == "bench-wal" {
         match (try store.baseline()) {
             .Ok(true) => return 0,
-            .Err(_) => (),
             _ => return 1,
         }
     }
-    if args.len() == 1 && args[0] == "verify" && (witness.prove() ?? false) { return 0 }
-    if args.len() >= 2 && (args[0] == "show" || args[0] == "frame") {
+    if args.len() == 1 && cmd == "verify" { return if witness.prove() ?? false { 0 } else { 1 } }
+    if cmd == "show" || cmd == "frame" {
+        if (cmd == "show" && (args.len() < 2 || args.len() > 3)) || (cmd == "frame" && args.len() != 6) { return usage() }
         provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
             if show(args) { return 0 }
         }
+    } else {
+        if cmd != "replay" && cmd != "diff" && cmd != "rewind" && cmd != "fork" { return usage() }
+        if (cmd == "replay" && args.len() > 2) || (cmd == "diff" && args.len() != 3) ||
+            (cmd == "rewind" && args.len() != 2) || (cmd == "fork" && args.len() < 2) { return usage() }
+        if history(args) { return 0 }
     }
-    if history(args) { return 0 }
-    let _ = try std.sys.Stdio.write_err_bytes("turnreel: operation refused\n")
+    let _ = try std.sys.Stdio.write_err_bytes("turnreel: check the run, arguments and tape permissions. See turnreel --help.\n")
     1
 }

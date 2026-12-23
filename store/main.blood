@@ -29,11 +29,14 @@ fn txt(rows: bsqlite.RowSet, i: u64, j: u64) -> str fails { bsqlite.Error } {
     s
 }
 
-fn path(create: bool) -> str needs { std.sys.Fs, std.sys.Env } fails { bsqlite.Error } {
+fn path(create: bool) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Random } fails { bsqlite.Error } {
     let home = std.sys.Env.var("HOME") ?? ""
     if !home.starts_with("/") || home == "/" { fail bsqlite.Error.Usage }
     let dir = "${home}/.turnreel"
     if create && !(std.sys.Fs.exists(dir) ?? true) {
+        // Reject a permissive mask before creating the directory. The tape
+        // still gets its own check inside the validated directory.
+        private_creation(dir)?
         if (try std.sys.Fs.create_dir_mode(dir, 448)) is .Err { fail bsqlite.Error.Io }
     }
     let .Ok(d) = try std.sys.Fs.lstat(dir) else { fail bsqlite.Error.Io }

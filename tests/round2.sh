@@ -10,10 +10,12 @@ blood pkg fetch --offline
 ./tests/round1.sh
 for binary in ./dist/turnreel ./dist/turnreel-z; do
     "$binary" verify
+    python3 -B tests/cli.py "$binary"
     python3 -B tests/travel.py "$binary"
     python3 -B tests/frames.py "$binary"
     python3 -B tests/terminal.py "$binary"
 done
+./tests/smoke.sh
 python3 -B tests/examples.py
 ./tests/profile.sh
 uptime

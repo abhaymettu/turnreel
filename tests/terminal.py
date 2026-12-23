@@ -33,17 +33,21 @@ def receive(fd, wanted):
     return data
 
 
-def cycle(home, end):
+def cycle(home, end, no_color="1"):
     master, slave = pty.openpty()
     try:
         size(slave, 24, 80)
         attrs = termios.tcgetattr(slave)
-        env = {"HOME": str(home), "TERM": "xterm-256color", "NO_COLOR": "1"}
+        env = {"HOME": str(home), "TERM": "xterm-256color", "NO_COLOR": no_color, "COLORTERM": "truecolor"}
         p = subprocess.Popen([APP, "show", "1", "2"], env=env, cwd=home, stdin=slave,
                              stdout=slave, stderr=slave, start_new_session=True)
         try:
-            first = receive(master, b"TURNREEL")
-            assert b"38;2;" not in first
+            first = receive(master, b"q quit")
+            if no_color:
+                assert all(code not in first for code in (b"38;2;", b"48;2;", b"38;5;", b"48;5;"))
+            else:
+                assert b"38;2;86;180;233" in first and b"48;2;18;23;29" in first
+            assert b"? unknown" in first and b"x blocked" in first
             size(slave, 8, 32)
             p.send_signal(signal.SIGWINCH)
             receive(master, b"Resize")
@@ -78,6 +82,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         home = Path(root)
         run(home, "demo")
+        cycle(home, b"q", no_color="")
+        print("PASS empty NO_COLOR retained truecolor and text badges")
         for end in (b"q", b"\x03", b"\r"):
             cycle(home, end)
         assert b"same recorded projection" in run(home, "diff", "2", "3")

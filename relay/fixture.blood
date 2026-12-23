@@ -88,7 +88,8 @@ fn demo_run(program: str) -> i64 needs { std.sys.Env, std.sys.Process, std.sys.C
 pub fn demo() -> bool needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
     let .Some(bytes) = std.sys.Env.arg0_bytes() else { return false }
     let .Ok(program) = try bytes.to_str() else { return false }
-    if !program.starts_with("/") && !program.starts_with("./") { return false }
+    // Reuse the explicit executable path. Never search PATH for the fixture.
+    if !program.contains("/") { return false }
     let run = demo_run(program)
     if run <= 0 { return false }
     let .Ok(branch) = try store.fork(run,3,true) else { return false }

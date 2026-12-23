@@ -131,7 +131,7 @@ pub fn frame(mut s: Screen, cols: u16, rows: u16, keys: str) -> str {
 }
 
 pub fn run(mut s: Screen) -> bool needs { std.sys.Env, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
-    s.mono = std.sys.Env.var("NO_COLOR") is .Some
+    s.mono = (std.sys.Env.var("NO_COLOR") ?? "") != ""
     let config = tui.RunConfig { mouse: false, probes: false, kitty: false }
     let rt = tui.Runtime.new<u8>(80,24,.Dark,terminal.caps_from_env(),config)
     let wake = terminal.WakeChannel.open()
