@@ -1,4 +1,4 @@
-# Round 1 checks
+# Reproducing Turnreel
 
 Use a private scratch directory and `umask 077`. Select the pinned SDK on PATH.
 From the workspace root run `blood pkg fetch` once, then `tests/step0.sh`.
@@ -27,7 +27,7 @@ intent and 100 outcome COMMITs with the monotonic clock, separately by phase.
 Check `journal_mode=wal`, `synchronous=2`, `foreign_keys=1` before timing.
 Disclose fullfsync and checkpoint settings. Timed commit includes any
 checkpoint it triggers. An end-to-end message latency is a different metric.
-The two-host paired long-lived proxy test belongs to Round 2.
+The warm proxy test below measures a different quantity.
 
 ## Black-box requirements
 
@@ -69,3 +69,24 @@ the demo's hash chain and grant from a quiescent copy, and verifies rejection
 after a grant alteration on that copy. The crash test in `blackbox.py` kills
 the live recorder and cleans up its peer process group separately. That test
 does not measure orphan cleanup by the recorder itself.
+
+## Time travel and viewer
+
+From a clean checkout with the packages fetched, run `./tests/round2.sh` on the Mac. It includes the integration probe, both capability controls, the Round 1 checks, both release builds, and the following independent exercises. Leave Python assertions enabled.
+
+- `python3 -B tests/travel.py ./dist/turnreel` compares the prefix at every demo boundary, changes the first, middle and last calls, exercises nested links and a strict prefix, and checks a stopped database with independent SQLite. It also changes hidden arguments without changing the projection, then changes a visible response class.
+- `python3 -B tests/frames.py ./dist/turnreel` compares every captured byte against a fixed monochrome frame at 40×12, 80×24 and 120×40. Blank rows count. `python3 -B tests/terminal.py ./dist/turnreel` uses private pseudo-terminals to resize and exit three ways. Only the confirmed fork may persist.
+- `python3 -B tests/examples.py` runs the README's post-build examples with a fresh temporary HOME and checks the printed diff and recorded call. Review the shell blocks before running edited documentation.
+- `./dist/turnreel verify` requires exhaustive exploration, all five coverage bits, the refund mutant and a token round trip. The separate `./dist/witness replay bt1_17_turnreel-trace-v1_1_1_0_1_5_8_9_12_1_5_8` returns zero for that exact failure. Changing the final action to 9 must fail.
+
+## Timing
+
+`python3 -B tests/warm.py ./dist/turnreel` uses ten paired sessions, alternating which arm starts first. The client sends initialize, initialized and list before 100 warmups and 1,000 timed inspect calls per session. Each request is 1,024 bytes including LF. IDs are unique and padding is synthetic. Each response must match the expected bytes exactly. One arm talks to the release fixture directly, the other through the same release recorder. Both use a single long-lived connection and one request at a time. The recorder commits intent and outcome with synchronous FULL. Verify counts on a stopped copy after timing.
+
+The monotonic interval spans write, flush and receipt of the full response. Nearest-rank pooled percentiles and their differences describe these samples. The paired statistic is the median of ten within-pair p95 differences. The percentile interval resamples those ten pairs with replacement 10,000 times, seed 20261223. A repeated synthetic inspect call measures one workload. It cannot estimate a particular agent's cost.
+
+`./tests/profile.sh` separately measures whole commands using Blood's built-in comparison. Each driver spawns the same native fixture with or without the recorder, sends four frames and captures three replies. Compare the transcripts byte for byte first. A temporary tape accumulates wrapped runs. This comparison includes launch and shutdown.
+
+## Linux
+
+On Linux x86_64 use the matching SDK, glibc 2.27+, a Haswell or Zen class CPU or later, Clang 16+, lld, libc development headers, Git, Python 3.10+ with SQLite and binutils. Put the LLVM bin directory on PATH and run `./tests/linux.sh`. See [STATUS.md](../STATUS.md) for which checks have actually run.
