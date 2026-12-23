@@ -13,10 +13,8 @@ Turnreel is a flight recorder for MCP tools. When a reply goes missing, you can 
 
 <p>
   <picture>
-    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/hero-small-dark.svg">
-    <source media="(max-width: 600px)" srcset="docs/hero-small-light.svg">
-    <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.svg">
-    <img src="docs/hero-light.svg" alt="The turnreel demo timeline. Calls 1 to 3 are shared and end in a publish with an unknown outcome. At call 4, run 1 tries to publish again and is blocked, while run 2 simulates a status check offline.">
+    <source media="(max-width: 767px)" srcset="docs/hero-small.svg">
+    <img src="docs/hero.svg" alt="The turnreel demo timeline. Calls 1 to 3 are shared and end in a publish with an unknown outcome. At call 4, run 1 tries to publish again and is blocked, while run 2 simulates a status check offline.">
   </picture>
 </p>
 
