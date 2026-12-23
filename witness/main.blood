@@ -67,7 +67,7 @@ fn replay(token: str) -> bool {
     s.sends == 2 && std.tape.replay_token(r.suite, r.seed, r.draws) == token
 }
 
-fn prove() -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+pub fn prove() -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
     for i in 0u64..64u64 {
         if kernel.binding(i & 1 != 0, i & 2 != 0, i & 4 != 0, i & 8 != 0, i & 16 != 0, i & 32 != 0) != (i == 63) { return false }
     }

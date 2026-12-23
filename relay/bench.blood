@@ -1,0 +1,11 @@
+namespace relay
+
+// Public benchmark vocabulary. A 1024-byte inspect request is accepted only
+// when it matches the canonical corpus, including its constant ASCII fill.
+fn benchmark_frame(c: wire.Call, frame: str) -> bool {
+    if frame.len() != 1024 || c.label != "inspect" { return false }
+    let start = "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":${wire.reply_id(c)},\"params\":{\"name\":\"inspect\",\"arguments\":{\"pad\":\""
+    let end = "\"}}}\n"
+    let pad = std.text.repeat("A",1024-start.len()-end.len())
+    frame == "${start}${pad}${end}"
+}

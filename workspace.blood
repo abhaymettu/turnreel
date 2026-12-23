@@ -1,7 +1,4 @@
 Workspace {
     toolchain: "0.0.20"
-    members: ["wire", "kernel", "boundary", "probe", "witness", "store", "relay", "app"]
-    grants: [
-        Grant { via: ["tui", "terminal"], caps: [.Env], allow_ffi: true }
-    ]
+    members: ["wire", "kernel", "boundary", "probe", "witness", "store", "relay", "viewer", "timing", "direct", "wrapped", "app"]
 }

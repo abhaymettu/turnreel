@@ -1,0 +1,6 @@
+Package {
+    name: "direct"
+    deps: [Dep { name: "timing", caps: [.Env, .Process, .Stdio] }]
+    src: "."
+    caps: [.Env, .Process, .Stdio]
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "timing"
+    src: "."
+    caps: [.Env, .Process, .Stdio]
+}

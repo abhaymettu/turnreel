@@ -1,0 +1,143 @@
+namespace viewer
+
+// Only preformatted, validated projection rows cross this boundary.
+pub struct Line {
+    pub tool: str,
+    pub badge: str,
+    pub grant: str,
+    pub key: str,
+    pub phase: i64,
+}
+
+pub struct Screen {
+    pub title: str,
+    pub lines: Vec<Line> = [],
+    pub other: Vec<Line> = [],
+    pub change: u64 = 0,
+    pub field: str = "",
+    pub paired: bool = false,
+    pub hidden: bool = false,
+    pub fixture: bool = false,
+    pub mono: bool = false,
+    pub cursor: u64 = 1,
+    pub preview: bool = false,
+    pub confirm: bool = false,
+}
+
+fn count(s: Screen) -> u64 {
+    if s.lines.len() > s.other.len() { s.lines.len() } else { s.other.len() }
+}
+
+fn key(mut s: Screen, code: u32) -> tui.Action {
+    if code == 'q' { return .Quit }
+    if s.preview && (code == terminal.KEY_ENTER || code == 13) {
+        s.confirm = true
+        return .Quit
+    }
+    if code == 'f' && s.cursor > 0 && s.cursor <= s.lines.len() {
+        s.preview = !s.preview
+        return .Redraw
+    }
+    s.preview = false
+    if (code == 'j' || code == terminal.KEY_DOWN) && s.cursor < count(s) { s.cursor += 1 }
+    if (code == 'k' || code == '[' || code == terminal.KEY_UP) && s.cursor > 1 { s.cursor -= 1 }
+    if code == 'd' && s.change != 0 { s.cursor = s.change }
+    if code == 'g' {
+        for i in 0u64..s.lines.len() {
+            if s.lines[i].grant == "spent" { s.cursor = i+1; break }
+        }
+    }
+    .Redraw
+}
+
+fn event(mut s: Screen, ev: terminal.Event, _raw: [u8]) -> tui.Action {
+    if ev is .Key { code, kind, mods, .. } && kind != terminal.KEY_RELEASE {
+        // Leave Ctrl-C and modified keys to the runtime's default handler.
+        if (mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER)) != 0 || code == 3 { return .None }
+        return key(mut s,code)
+    }
+    .None
+}
+
+fn ink(mono: bool, phase: i64) -> tui.Color {
+    if mono { return tui.Color {} }
+    if phase == 1 { return tui.Color.rgb(86,180,233) }
+    if phase == 5 { return tui.Color.rgb(240,228,66) }
+    if phase == 6 { return tui.Color.rgb(0,158,115) }
+    tui.Color.rgb(230,159,0)
+}
+
+fn clip(text: str, n: u64) -> str {
+    if text.len() <= n { return text.clone() }
+    let b = std.bytes.Bytes.new()
+    b.push_str_range(text,0,n-1)
+    b.push_str("~")
+    b.to_str() ?? ""
+}
+
+fn describe(rows: Vec<Line>, at: u64, width: u64) -> str {
+    if at == 0 || at > rows.len() { return "(end)" }
+    let x = rows[at-1]
+    let tool = clip(x.tool,width)
+    "${x.badge}  ${tool}"
+}
+
+fn draw(mut s: Screen, mut v: tui.View<u8>) {
+    let w = v.width().to_u64()
+    let h = v.height().to_u64()
+    if w < 36 || h < 10 { v.text("Resize to 36 x 10 or larger"); return }
+    let n = count(s)
+    let room = if s.hidden { h-8 } else { h-7 }
+    let start = if s.cursor > room { s.cursor-room } else { 0u64 }
+    let end = if n < start+room { n } else { start+room }
+    let width = if w >= 90 { 64u64 } else { w-24 }
+    let bg = if s.mono { tui.Color {} } else { tui.Color.rgb(18,23,29) }
+    let fg = if s.mono { tui.Color {} } else { tui.Color.rgb(241,239,228) }
+    v.col(width: .Fill, height: .Fill, background: bg) { v =>
+        v.text(" TURNREEL   ${s.title}   ${s.cursor}/${n}", foreground: fg, bold: true)
+        let summary = if !s.paired { " offline timeline" } else if s.change == 0 { " same recorded projection" }
+            else { " first change ${s.change}  ${s.field}" }
+        v.text(summary,foreground: fg)
+        if s.hidden { v.text(" payloads unavailable", foreground: fg) }
+        for i in start..end {
+            let active = i+1 == s.cursor
+            let mark = if active { ">" } else { " " }
+            let split = if i+1 == s.change { "*" } else { " " }
+            let phase = if i < s.lines.len() { s.lines[i].phase } else { 0i64 }
+            let word = describe(s.lines,i+1,width)
+            v.text("${mark}${split} ${i+1}  ${word}",foreground: ink(s.mono,phase),bold: active)
+        }
+        if s.cursor > 0 && s.cursor <= s.lines.len() {
+            let x = s.lines[s.cursor-1]
+            v.text(" node ${clip(x.key,11)}  grant ${x.grant}",foreground: fg)
+        } else { v.text(" (end of A)",foreground: fg) }
+        if s.paired {
+            v.text(" B  ${describe(s.other,s.cursor,width)}",foreground: fg,bold: true)
+        } else { v.text(" = ready   ? unknown   x blocked",foreground: fg) }
+        if s.preview {
+            let next = if s.fixture { "status" } else { "stop" }
+            v.text(" Fork ${s.cursor} + ${next}? Enter saves",foreground: ink(s.mono,5))
+        } else { v.text(" j/k move  [ back  g spent  d diff",foreground: fg) }
+        v.text(" f fork preview   q quit",foreground: fg)
+    }
+}
+
+pub fn frame(mut s: Screen, cols: u16, rows: u16, keys: str) -> str {
+    s.mono = true
+    for i in 0u64..keys.len() { if key(mut s,keys.byte(i).to_u32()) is .Quit { break } }
+    let a = tui.TestApp.new_mono<u8>(cols,rows)
+    let _ = a.draw(|mut v| { draw(mut s,mut v) })
+    a.text()
+}
+
+pub fn run(mut s: Screen) -> bool needs { std.sys.Env, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+    s.mono = std.sys.Env.var("NO_COLOR") is .Some
+    let config = tui.RunConfig { mouse: false, probes: false, kitty: false }
+    let rt = tui.Runtime.new<u8>(80,24,.Dark,terminal.caps_from_env(),config)
+    let wake = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    if !wake.is_open() { return false }
+    let rx = std.sync.Channel.new<u8>(4)
+    defer std.sync.Channel.release(move rx)
+    tui.run(mut rt,mut s,config,wake,rx,draw,|mut _s, move _msg| tui.Action.None,event) == 0
+}

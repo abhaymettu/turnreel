@@ -1,0 +1,144 @@
+namespace store
+
+// Modes 0/1 are original metadata/fixture tapes. Modes 2/3 borrow a
+// verified prefix by reference and have no grants or dispatchable rows.
+fn locate(mut db: bsqlite.Database, wanted: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    if wanted > 0 { return wanted }
+    let sql = match wanted {
+        0 => "SELECT MAX(id) FROM runs WHERE owned IN (0,1)",
+        -1 => "SELECT MAX(id) FROM runs WHERE owned=1",
+        -2 => "SELECT MAX(id) FROM runs WHERE owned IN (2,3)",
+        _ => fail bsqlite.Error.Usage,
+    }
+    num(db.query(sql)?,0,0)?
+}
+
+fn boundary(r: Run, n: u64) -> str fails { bsqlite.Error } {
+    if n > r.items.len() { fail bsqlite.Error.Usage }
+    if n == 0 { "" } else { r.items[n-1].node.clone() }
+}
+
+fn simulated() -> Event { Event { method: 9 } }
+
+fn read_branch(mut db: bsqlite.Database, run: i64, owned: bool, head: str, depth: u64) -> Run needs { std.sys.Fs } fails { bsqlite.Error } {
+    let link = db.query_params("SELECT parent,at_seq,base,action FROM branches WHERE run=?", [.Int(run)])?
+    let parent = num(link,0,0)?
+    let n = num(link,0,1)?
+    let action = num(link,0,3)?
+    if parent >= run || n < 0 || (action != 0 && action != 1) || (!owned && action == 1) { fail bsqlite.Error.Corrupt }
+    if db.query_params("SELECT run FROM grants WHERE run=?", [.Int(run)])?.len() != 0 ||
+        db.query_params("SELECT run FROM events WHERE run=? LIMIT 1", [.Int(run)])?.len() != 0 { fail bsqlite.Error.Corrupt }
+    let src = load_run(mut db, parent, depth+1)?
+    let base = boundary(src,n.to_u64())?
+    if src.owned != owned || base != txt(link,0,2)? { fail bsqlite.Error.Corrupt }
+    let r = Run { id: run, owned, depth: src.depth+1 }
+    for i in 0u64..n.to_u64() { r.items.push(src.items[i].clone()) }
+    if action == 1 {
+        let node = digest(base,n+1,6,simulated())
+        r.items.push(Item { ev: simulated(), phase: 6, node, origin: run })
+    }
+    if boundary(r,r.items.len())? != head { fail bsqlite.Error.Corrupt }
+    r
+}
+
+pub fn fork(wanted: i64, n: u64, status: bool) -> i64 needs { std.sys.Fs, std.sys.Random, std.sys.Env } fails { bsqlite.Error } {
+    let .Ok(key) = try std.crypto.SipKey.random() else { fail bsqlite.Error.Io }
+    let file = path(false)?
+    private_creation(file)?
+    let db = bsqlite.Database.open_rw_with_key(file,key)?
+    defer bsqlite.Database.close(move db)
+    configure(mut db)?
+    let _ = db.exec("BEGIN IMMEDIATE")?
+    let parent = locate(mut db, wanted)?
+    let src = load_run(mut db,parent,0)?
+    if src.depth >= 32 || (status && !src.owned) { fail bsqlite.Error.Usage }
+    let base = boundary(src,n)?
+    let head = if status { digest(base,n.to_i64()+1,6,simulated()) } else { base.clone() }
+    let run = num(db.query("SELECT MAX(id)+1 FROM runs")?,0,0)?
+    if run <= parent { fail bsqlite.Error.Corrupt }
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS branches(run INTEGER PRIMARY KEY REFERENCES runs(id), parent INTEGER NOT NULL REFERENCES runs(id), at_seq INTEGER NOT NULL, base TEXT NOT NULL, action INTEGER NOT NULL)")?
+    let mode = if src.owned { 3i64 } else { 2i64 }
+    if db.exec_params("INSERT INTO runs VALUES(?,?,1,?)", [.Int(run),.Int(mode),.text(head)])? != 1 { fail bsqlite.Error.Corrupt }
+    if db.exec_params("INSERT INTO branches VALUES(?,?,?,?,?)", [.Int(run),.Int(parent),.Int(n.to_i64()),.text(base),.bool(status)])? != 1 { fail bsqlite.Error.Corrupt }
+    let _ = db.exec("COMMIT")?
+    run
+}
+
+pub fn read(wanted: i64) -> Run needs { std.sys.Fs, std.sys.Random, std.sys.Env } fails { bsqlite.Error } {
+    let .Ok(key) = try std.crypto.SipKey.random() else { fail bsqlite.Error.Io }
+    let db = bsqlite.Database.open_with_key(path(false)?,key)?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("BEGIN")?
+    let id = locate(mut db,wanted)?
+    let r = load_run(mut db,id,0)?
+    let _ = db.exec("COMMIT")?
+    r
+}
+
+pub fn render(r: Run, n: u64) -> str fails { bsqlite.Error } {
+    let _ = boundary(r,n)?
+    let kind = if r.owned { "fixture" } else { "metadata" }
+    let detail = if r.owned { "" } else { "  payloads unavailable  cost unknown" }
+    let branch = if r.depth == 0 { "" } else { "  offline fork  no authority" }
+    let out = "${kind}  run ${r.id}${detail}${branch}\n"
+    for i in 0u64..n {
+        let item = r.items[i]
+        out.push("  ${i+1}  ${describe(item.ev,item.phase)}\n")
+    }
+    out
+}
+
+pub fn replay(wanted: i64) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Env } fails { bsqlite.Error } {
+    let r = read(wanted)?
+    render(r,r.items.len())?
+}
+
+pub struct Difference {
+    pub at: u64 = 0,
+    pub field: str = "",
+    pub hidden: u64 = 0,
+}
+
+fn changed(a: Item, b: Item) -> str {
+    if a.ev.method != b.ev.method {
+        if a.ev.method >= 6 && b.ev.method >= 6 { return "request.tool" }
+        return "request.method"
+    }
+    if a.ev.label != b.ev.label { return "request.tool" }
+    if a.ev.slot != b.ev.slot { return "request.slot" }
+    if a.ev.repeats != b.ev.repeats { return "request.repeat" }
+    if (a.phase == 4) != (b.phase == 4) { return "decision" }
+    if a.phase != b.phase { return "outcome" }
+    ""
+}
+
+pub fn compare(a: Run, b: Run) -> Difference {
+    let d = Difference {}
+    let n = if a.items.len() < b.items.len() { a.items.len() } else { b.items.len() }
+    for i in 0u64..n {
+        let left = a.items[i]
+        let right = b.items[i]
+        if d.hidden == 0 && (!a.owned || !b.owned) && left.origin != right.origin { d.hidden = i+1 }
+        let field = changed(left,right)
+        if field != "" { d.at = i+1; d.field = move field; return d }
+    }
+    if a.items.len() != b.items.len() { d.at = n+1; d.field = "end" }
+    d
+}
+
+pub fn row(r: Run, at: u64) -> str {
+    if at == 0 || at > r.items.len() { return "(end)" }
+    let item = r.items[at-1]
+    describe(item.ev,item.phase)
+}
+
+pub fn diff(a: Run, b: Run) -> str {
+    let d = compare(a,b)
+    let out = ""
+    if d.hidden != 0 { out.push("  hidden payloads from call ${d.hidden}  exact comparison unavailable\n") }
+    if d.at == 0 { out.push("  same recorded projection\n"); return out }
+    out.push("> first change ${d.at}  ${d.field}  matched rows ${d.at-1}\n")
+    out.push("  run ${a.id}  ${row(a,d.at)}\n")
+    out.push("  run ${b.id}  ${row(b,d.at)}\n")
+    out
+}

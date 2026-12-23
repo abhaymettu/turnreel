@@ -24,7 +24,7 @@ pub fn fixture() -> u8 needs { std.sys.Stdio } {
         let result = if c.method == wire.INIT { WELCOME }
             else if c.method == wire.LIST { CATALOG }
             else if c.method == wire.PING { "{}" }
-            else if frame == INSPECT || frame == PREPARE { OK }
+            else if frame == INSPECT || frame == PREPARE || benchmark_frame(c,frame) { OK }
             else if frame == PUBLISH || frame == RETRY { return 42 }
             else { return 1 }
         let raw = "{\"jsonrpc\":\"2.0\",\"id\":${wire.reply_id(c)},\"result\":${result}}\n"
@@ -91,6 +91,10 @@ pub fn demo() -> bool needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.s
     if !program.starts_with("/") && !program.starts_with("./") { return false }
     let run = demo_run(program)
     if run <= 0 { return false }
-    let .Ok(out) = try store.replay(run) else { return false }
-    (try std.sys.Stdio.write_out("${out}  fixture observed 1 publish across 2 connections\n")) is .Ok
+    let .Ok(branch) = try store.fork(run,3,true) else { return false }
+    let .Ok(a) = try store.read(run) else { return false }
+    let .Ok(b) = try store.read(branch) else { return false }
+    let .Ok(out) = try store.render(a,a.items.len()) else { return false }
+    let diff = store.diff(a,b)
+    (try std.sys.Stdio.write_out("${out}  fixture observed 1 publish across 2 connections\n\n  fork ${run}@3 -> ${branch}  offline, no authority\n${diff}\n")) is .Ok
 }

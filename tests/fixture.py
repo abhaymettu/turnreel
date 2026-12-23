@@ -34,7 +34,10 @@ def check_demo(home):
     output = run(home, "demo")
     private(home, output)
     first = replay(home)
-    check(output == first + b"  fixture observed 1 publish across 2 connections\n", "demo")
+    check(output.startswith(first + b"  fixture observed 1 publish across 2 connections\n"), "demo")
+    for part in (b"fork 1@3 -> 2", b"first change 4  request.tool", b"status    revision 7",
+                 b"Proof.Proved exhausted=true", b"mutant=refund failure=one_shot", b"bt1_"):
+        check(part in output, "demo missing a stage")
     check(b"? outcome unknown   grant spent" in first and b"x blocked   already spent" in first,
           "grant status")
     check(first == run(home, "replay", "1"), "offline projection")
@@ -56,7 +59,7 @@ def check_demo(home):
                             + label.encode() + struct.pack(">Q", repeats))
                 head = hashlib.sha256(material).hexdigest()
                 check(head == node, "content address")
-            check(conn.execute("SELECT head FROM runs").fetchall() == [(head,)], "run head")
+            check(conn.execute("SELECT head FROM runs WHERE id=1").fetchall() == [(head,)], "run head")
             conn.execute("UPDATE grants SET spent=0")
             conn.commit()
         finally:

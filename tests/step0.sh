@@ -5,7 +5,7 @@ umask 077
 cd "$(dirname "$0")/.."
 work=$(mktemp -d "${TMPDIR:-/tmp}/turnreel-step0.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-cp -R wire kernel boundary probe witness store relay app workspace.blood package.lock "$work/"
+cp -R wire kernel boundary probe witness store relay viewer timing direct wrapped app workspace.blood package.lock "$work/"
 mkdir -p "$work/.blood"
 cp -R .blood/pkgs "$work/.blood/"
 cd "$work"

@@ -1,0 +1,30 @@
+namespace timing
+
+const HELLO: str = "{\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"id\":1,\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"turnreel\",\"version\":\"1\"}}}\n"
+const READY: str = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"
+const LIST: str = "{\"jsonrpc\":\"2.0\",\"method\":\"tools/list\",\"id\":2}\n"
+const INSPECT: str = "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":3,\"params\":{\"name\":\"inspect\",\"arguments\":{}}}\n"
+
+// A separate driver for whole-process profile. Its caller supplies an isolated
+// benchmark home and the absolute path to the release under test.
+pub fn measure(wrapped: bool) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let .Some(program) = std.sys.Env.var("TURNREEL_APP") else { return 1 }
+    let .Some(dir) = std.sys.Env.var("TURNREEL_SCRATCH") else { return 1 }
+    if !program.starts_with("/") || !dir.starts_with("/") { return 1 }
+    let cmd = std.sys.command(program)
+    cmd.args = if wrapped { ["record","--",program,"fixture"] } else { ["fixture"] }
+    cmd.env = .Some(["HOME=${dir}"])
+    cmd.stdout = .Capture
+    cmd.stderr = .Null
+    cmd.timeout_ns = 15000000000
+    let .Ok(child) = try std.sys.spawn_stdin(cmd) else { return 1 }
+    if (try child.write_all("${HELLO}${READY}${LIST}${INSPECT}")) is .Err {
+        std.sys.PipeChild.abort(move child)
+        return 1
+    }
+    let .Ok(out) = try std.sys.PipeChild.close(move child) else { return 1 }
+    if out.timed_out || out.stdout == "" { return 1 }
+    let .Code { code } = out.status else { return 1 }
+    if code != 0 || (try std.sys.Stdio.write_out(out.stdout)) is .Err { return 1 }
+    0
+}

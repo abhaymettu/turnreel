@@ -1,0 +1,52 @@
+namespace app
+
+fn lines(r: store.Run) -> Vec<viewer.Line> {
+    let out: Vec<viewer.Line> = []
+    let spent = false
+    for item in r.items {
+        let tool = match item.ev.method {
+            1 => "initialize", 2 => "initialized", 3 => "tools/list", 4 => item.ev.label.clone(),
+            5 => "ping", 6 => "inspect", 7 => "prepare v7", 8 => "publish v7", _ => "status v7",
+        }
+        let badge = match item.phase {
+            1 => "= ready", 2 => "! tool error", 3 => "! RPC error", 4 => "x blocked", 5 => "? unknown", _ => "~ simulated",
+        }
+        if item.ev.method == 8 { spent = true }
+        let grant = if r.depth > 0 { "none" } else if !r.owned { "n/a" } else if spent { "spent" } else { "unused" }
+        out.push(viewer.Line { tool,badge,grant,key: item.node.clone(),phase: item.phase })
+    }
+    out
+}
+
+fn show(args: Vec<str>) -> bool needs { std.sys.Random, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+    let headless = args[0] == "frame"
+    if headless && args.len() != 6 { return false }
+    if !headless && args.len() > 3 { return false }
+    let .Ok(a) = try store.read(locator(args[1])) else { return false }
+    let s = viewer.Screen { title: "A ${a.id}", lines: lines(a), fixture: a.owned }
+    if args.len() > 2 && args[2] != "-" {
+        let .Ok(b) = try store.read(locator(args[2])) else { return false }
+        let diff = store.compare(a,b)
+        s.title = "A ${a.id} / B ${b.id}"
+        s.hidden = diff.hidden != 0
+        s.change = diff.at
+        s.field = diff.field.clone()
+        s.paired = true
+        s.other = lines(b)
+    }
+    if s.lines.len() == 0 && s.other.len() == 0 { s.cursor = 0 }
+    if headless {
+        let w = std.text.parse_u64(args[3]) ?? 0
+        let h = std.text.parse_u64(args[4]) ?? 0
+        if w == 0 || h == 0 || w > 240 || h > 100 { return false }
+        return output(viewer.frame(mut s,w.to_u16(),h.to_u16(),args[5]))
+    }
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) {
+        return output(viewer.frame(mut s,80,24,""))
+    }
+    if !viewer.run(mut s) { return false }
+    if !s.confirm { return true }
+    // The UI cannot write to the tape. Confirmation returns here after teardown.
+    let .Ok(child) = try store.fork(a.id,s.cursor,a.owned) else { return false }
+    output("offline fork ${child}\n")
+}

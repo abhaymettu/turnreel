@@ -1,13 +1,13 @@
 namespace store
 
-fn describe(e: Event, phase: i64) -> str {
+pub fn describe(e: Event, phase: i64) -> str {
     let word = match e.method {
         1 => "initialize", 2 => "initialized", 3 => "tools/list", 5 => "ping",
-        6 => "inspect   preview A", 7 => "prepare   revision 7", 8 => "publish   revision 7",
+        6 => "inspect   preview A", 7 => "prepare   revision 7", 8 => "publish   revision 7", 9 => "status    revision 7",
         _ => "${e.label} [slot ${e.slot}]",
     }
     let mark = match phase {
-        1 => "= ready", 2 => "! tool error", 3 => "! RPC error", 4 => "x blocked   already spent",
+        6 => "~ simulated   offline", 1 => "= ready", 2 => "! tool error", 3 => "! RPC error", 4 => "x blocked   already spent",
         _ => if e.method == 8 { "? outcome unknown   grant spent" } else { "? outcome unknown" },
     }
     let warning = if e.repeats >= 3 { "   possible loop x${e.repeats}" } else { "" }
@@ -20,14 +20,28 @@ fn read_event(rows: bsqlite.RowSet, i: u64) -> Event fails { bsqlite.Error } {
     e
 }
 
-pub fn replay(wanted: i64) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Env } fails { bsqlite.Error } {
-    let .Ok(key) = try std.crypto.SipKey.random() else { fail bsqlite.Error.Io }
-    let db = bsqlite.Database.open_with_key(path(false)?, key)?
-    defer bsqlite.Database.close(move db)
-    let run = if wanted == 0 { num(db.query("SELECT MAX(id) FROM runs")?,0,0)? } else { wanted }
+pub struct Item {
+    pub ev: Event,
+    pub phase: i64,
+    pub node: str,
+    pub origin: i64,
+}
+
+pub struct Run {
+    pub id: i64,
+    pub owned: bool,
+    pub depth: u64 = 0,
+    pub items: Vec<Item> = [],
+}
+
+fn load_run(mut db: bsqlite.Database, run: i64, depth: u64) -> Run needs { std.sys.Fs } fails { bsqlite.Error } {
+    if run <= 0 || depth > 32 { fail bsqlite.Error.Corrupt }
     let meta = db.query_params("SELECT version,head,owned FROM runs WHERE id=?", [.Int(run)])?
     if num(meta,0,0)? != 1 { fail bsqlite.Error.Unsupported }
     let mode = num(meta,0,2)?
+    if mode == 2 || mode == 3 {
+        return read_branch(mut db, run, mode == 3, txt(meta,0,1)?, depth)?
+    }
     if mode != 0 && mode != 1 { fail bsqlite.Error.Corrupt }
     let owned = mode == 1
     let rows = db.query_params("SELECT seq,phase,method,slot,label,repeats,prior,node FROM events WHERE run=? ORDER BY seq,phase", [.Int(run)])?
@@ -36,7 +50,7 @@ pub fn replay(wanted: i64) -> str needs { std.sys.Fs, std.sys.Random, std.sys.En
     let consumed = 0i64
     let pending = false
     let prior = Event { method: 0 }
-    let out = if owned { "fixture  run ${run}\n" } else { "metadata  run ${run}  payloads unavailable  cost unknown\n" }
+    let out = Run { id: run, owned }
     for i in 0u64..rows.len() {
         let seq = num(rows,i,0)?
         let phase = num(rows,i,1)?
@@ -68,9 +82,9 @@ pub fn replay(wanted: i64) -> str needs { std.sys.Fs, std.sys.Random, std.sys.En
                 prior.label != ev.label || prior.repeats != ev.repeats { fail bsqlite.Error.Corrupt }
             pending = false
         }
-        out.push("  ${seq}  ${describe(ev, phase)}\n")
+        out.items.push(Item { ev, phase, node: head.clone(), origin: run })
     }
-    if pending { out.push("  ${last}  ${describe(prior, 5)}\n") }
+    if pending { out.items.push(Item { ev: prior, phase: 5, node: head.clone(), origin: run }) }
     if head != txt(meta,0,1)? { fail bsqlite.Error.Corrupt }
     let grants = db.query_params("SELECT spent,revision,slot,generation FROM grants WHERE run=?", [.Int(run)])?
     if owned && (grants.len() != 1 || num(grants,0,0)? != consumed ||
