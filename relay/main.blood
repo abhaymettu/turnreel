@@ -1,0 +1,100 @@
+namespace relay
+
+const LIMIT: u64 = 1048576
+const WAIT: u64 = 10000000000
+
+fn launch(program: str, args: Vec<str>) -> std.sys.PipeChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.env = .Some([])
+    cmd.stdout = .Capture
+    cmd.stderr = .Null
+    cmd.timeout_ns = 300000000000
+    std.sys.spawn_stdin(cmd)?
+}
+
+// Keep delimiters for byte-for-byte forwarding. A blank string means clean EOF.
+struct Input {
+    buf: std.bytes.Bytes = std.bytes.Bytes.new(),
+    pos: u64 = 0,
+}
+
+fn line(mut input: Input) -> Option<str> needs { std.sys.Stdio } {
+    let b = std.bytes.Bytes.new()
+    loop {
+        if input.pos == input.buf.len() {
+            input.buf.clear()
+            input.pos = 0
+            let .Ok(n) = try std.sys.Stdio.read_in_max(mut input.buf, 8192) else { return .None }
+            if n == 0 { return if b.len() == 0 { .Some("") } else { .None } }
+        }
+        let x = input.buf.byte(input.pos)
+        input.pos += 1
+        b.push_byte(x)
+        if x == 10 { return try b.to_str() }
+        if b.len() > LIMIT + 1 { return .None }
+    }
+}
+
+fn reply(mut child: std.sys.PipeChild) -> Option<str> needs { std.sys.Process, std.sys.Clock } {
+    let b = std.bytes.Bytes.new()
+    let deadline = std.sys.Clock.now() + WAIT
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= deadline { return .None }
+        let offset = b.len()
+        let .Ok(n) = try child.read_within(mut b, deadline - now) else { return .None }
+        if n == 0 { return if offset == 0 { .Some("") } else { .None } }
+        if b.len() > LIMIT + 2 { return .None }
+        for i in offset..b.len() {
+            if b.byte(i) == 10 {
+                if i + 1 != b.len() { return .None }
+                return try b.to_str()
+            }
+        }
+    }
+}
+
+fn pump(mut t: store.Tape, mut child: std.sys.PipeChild) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let input = Input {}
+    let s = wire.session()
+    loop {
+        let .Some(frame) = line(mut input) else { return false }
+        if frame == "" {
+            child.close_stdin()
+            return (reply(mut child) ?? "bad") == ""
+        }
+        let .Some(c) = wire.request(mut s, frame) else { return false }
+        let ev = store.Event { method: c.method, slot: c.slot, label: c.label.clone(), repeats: c.repeat }
+        if !(store.reserve(mut t, ev) ?? false) { return false }
+        if (try child.write_all(frame)) is .Err { return false }
+        if c.method == wire.READY {
+            if (try store.finish(mut t, ev, 1)) is .Err { return false }
+            continue
+        }
+        let .Some(raw) = reply(mut child) else { return false }
+        let .Some(result) = wire.response(mut s, c, raw) else { return false }
+        if (try store.finish(mut t, ev, result)) is .Err { return false }
+        if (try std.sys.Stdio.write_out(raw)) is .Err { return false }
+    }
+}
+
+fn exited(move child: std.sys.PipeChild, code: u8) -> bool needs { std.sys.Process } {
+    let .Ok(.Code { code: actual }) = try std.sys.PipeChild.close_exit(move child) else { return false }
+    actual == code
+}
+
+pub fn record(argv: Vec<str>) -> bool needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
+    if argv.len() < 3 || argv[1] != "--" || !argv[2].starts_with("/") { return false }
+    let args: Vec<str> = []
+    for i in 3u64..argv.len() { args.push(argv[i].clone()) }
+    let .Ok(t) = try store.start(false, false) else { return false }
+    defer store.close(move t)
+    if (try std.sys.Stdio.write_err_bytes("turnreel run ${t.run}\n")) is .Err { return false }
+    let .Ok(child) = try launch(argv[2], args) else { return false }
+    if !pump(mut t, mut child) {
+        std.sys.PipeChild.abort(move child)
+        return false
+    }
+    exited(move child, 0)
+}

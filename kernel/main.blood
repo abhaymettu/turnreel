@@ -1,3 +1,83 @@
 namespace kernel
 
 pub fn permitted(valid: bool, spent: bool) -> bool { valid && !spent }
+
+// The host classifies a closed fixture operation. Every bit must be true.
+pub fn binding(known: bool, public_data: bool, in_slot: bool, revision: bool, fresh: bool, present: bool) -> bool {
+    known && public_data && in_slot && revision && fresh && present
+}
+
+@derive(Copy, Eq, Hash)
+pub enum Phase { Idle, Pending, Permit, Sent, Reply, Down }
+@derive(Copy, Eq, Hash)
+pub enum Effect { None, Reserve, Deny, Dispatch, Record }
+@derive(Copy, Eq, Hash)
+pub struct State {
+    pub phase: Phase = .Idle,
+    pub spent: bool = false,
+    pub intent: bool = false,
+    pub settled: bool = false,
+    pub branch: bool = false,
+    pub owner: u64 = 0,
+}
+@derive(Copy)
+pub struct Change { pub state: State, pub effect: Effect = .None }
+
+// Stable numeric codes are the public witness alphabet.
+pub const CLAIM_A: u64 = 1
+pub const CLAIM_B: u64 = 2
+pub const INVALID: u64 = 3
+pub const BUSY: u64 = 4
+pub const COMMIT: u64 = 5
+pub const LOST_OLD: u64 = 6
+pub const LOST_NEW: u64 = 7
+pub const EMIT: u64 = 8
+pub const PARTIAL: u64 = 9
+pub const ACK: u64 = 10
+pub const CRASH: u64 = 11
+pub const REOPEN: u64 = 12
+pub const FORK: u64 = 13
+pub const ABORT: u64 = 14
+pub const SETTLE: u64 = 15
+
+pub fn step(s: State, a: u64) -> Option<Change> {
+    let n = s
+    let e = Effect.None
+    if s.phase is .Down {
+        if a != REOPEN { return .None }
+        n.phase = .Idle
+    } else if a == CRASH || a == ABORT {
+        n.phase = .Down
+        n.owner = 0
+    } else if a == FORK && !s.branch {
+        n.phase = .Idle
+        n.branch = true
+        n.owner = 0
+    } else if a >= CLAIM_A && a <= INVALID {
+        if !permitted(a != INVALID && !s.branch && s.phase is .Idle, s.spent) {
+            e = .Deny
+        } else {
+            n.phase = .Pending
+            n.owner = a
+            e = .Reserve
+        }
+    } else if s.phase is .Pending && a >= BUSY && a <= LOST_NEW {
+        if a == COMMIT || a == LOST_NEW { n.spent = true; n.intent = true }
+        n.phase = if a == COMMIT { Phase.Permit } else if a == BUSY { Phase.Idle } else { Phase.Down }
+        if a != COMMIT { n.owner = 0 }
+    } else if s.phase is .Permit && a == EMIT {
+        n.phase = .Sent
+        e = .Dispatch
+    } else if s.phase is .Sent && a == PARTIAL {
+        n.phase = .Down
+        n.owner = 0
+    } else if s.phase is .Sent && a == ACK {
+        n.phase = .Reply
+        e = .Record
+    } else if s.phase is .Reply && a == SETTLE {
+        n.phase = .Idle
+        n.owner = 0
+        n.settled = true
+    } else { return .None }
+    .Some(Change { state: n, effect: e })
+}

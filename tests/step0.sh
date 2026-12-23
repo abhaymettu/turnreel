@@ -5,7 +5,7 @@ umask 077
 cd "$(dirname "$0")/.."
 work=$(mktemp -d "${TMPDIR:-/tmp}/turnreel-step0.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-cp -R wire kernel boundary probe workspace.blood package.lock "$work/"
+cp -R wire kernel boundary probe witness store relay app workspace.blood package.lock "$work/"
 mkdir -p "$work/.blood"
 cp -R .blood/pkgs "$work/.blood/"
 cd "$work"
@@ -33,8 +33,8 @@ CONTROL
         exit 1
     fi
     cat negative.log
-    grep -Ei 'caps|capabilit(y|ies)' negative.log >/dev/null
-    grep -F 'Fs' negative.log >/dev/null
+    grep -F 'rejected service_wiring' negative.log >/dev/null
+    grep -F 'does not declare capability `.Fs`' negative.log >/dev/null
     # Prove this exact program type-checks after granting just the test Fs.
     cp "$package/package.blood" original.manifest
     sed 's/test_caps: \[\]/test_caps: [.Fs]/' original.manifest > "$package/package.blood"

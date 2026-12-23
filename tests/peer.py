@@ -56,5 +56,11 @@ if __name__ == "__main__":
     for line in sys.stdin.buffer:
         response = reply(json.loads(line), sys.argv[1])
         if response is not None:
-            sys.stdout.buffer.write(encode(response))
+            raw = encode(response)
+            if sys.argv[1] == "split":
+                sys.stdout.buffer.write(raw[:7])
+                sys.stdout.buffer.flush()
+                time.sleep(0.01)
+                raw = raw[7:]
+            sys.stdout.buffer.write(raw)
             sys.stdout.buffer.flush()

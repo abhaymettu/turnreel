@@ -1,0 +1,160 @@
+namespace wire
+
+pub const VERSION: str = "2025-11-25"
+pub const INIT: i64 = 1
+pub const READY: i64 = 2
+pub const LIST: i64 = 3
+pub const CALL: i64 = 4
+pub const PING: i64 = 5
+
+pub struct Session {
+    priv stage: i64 = 0,
+    priv ids: Vec<str> = [],
+    priv names: Vec<str> = [],
+    priv previous: str = "",
+    priv repeat: i64 = 0,
+}
+
+pub struct Call {
+    pub method: i64,
+    pub slot: i64 = 0,
+    pub label: str = "",
+    pub repeat: i64 = 0,
+    priv id: str = "",
+}
+
+pub fn safe(name: str) -> bool {
+    if name.len() == 0 || name.len() > 64 { return false }
+    for i in 0u64..name.len() {
+        let b = name.byte(i)
+        if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) { continue }
+        if b != 46 && b != 95 && b != 58 && b != 47 && b != 45 { return false }
+    }
+    true
+}
+
+fn distinct(v: std.json.Value) -> bool {
+    if v is .Object { keys, values } {
+        if keys.len() > 256 { return false }
+        for i in 0u64..keys.len() {
+            for j in 0u64..i { if keys[i] == keys[j] { return false } }
+            if !distinct(values[i]) { return false }
+        }
+    }
+    if v is .List { items } {
+        for i in 0u64..items.len() { if !distinct(items[i]) { return false } }
+    }
+    true
+}
+
+fn get(v: std.json.Value, k: str) -> std.json.Value { v.get(k) ?? std.json.Value.Null }
+fn string(v: std.json.Value, k: str) -> str { get(v, k).as_str() ?? "" }
+
+fn parse(frame: [u8]) -> Option<std.json.Value> {
+    let n = frame.len()
+    let lf = n > 0 && frame[n-1] == 10
+    let cr = lf && n > 1 && frame[n-2] == 13
+    let limit = if cr { 1048578u64 } else if lf { 1048577u64 } else { 1048576u64 }
+    if n > limit { return .None }
+    let .Ok(v) = try std.json.decode_value_bytes(frame, 32) else { return .None }
+    if !v.is_object() || !distinct(v) || !valid(frame) { return .None }
+    .Some(move v)
+}
+
+fn identifier(v: std.json.Value) -> str {
+    let id = get(v, "id")
+    if id is .Str { value } && value.len() <= 128 { return id.encode() }
+    if id.as_i64() is .Some { return id.encode() }
+    ""
+}
+
+pub fn request(mut s: Session, frame: [u8]) -> Option<Call> {
+    let .Some(v) = parse(frame) else { return .None }
+    let method = string(v, "method")
+    let params = get(v, "params")
+    if v.get_view("params") is .Some && !params.is_object() { return .None }
+    if v.get_view("result") is .Some || v.get_view("error") is .Some { return .None }
+    if params.get_view("task") is .Some { return .None }
+    if method == "notifications/initialized" {
+        if s.stage != 1 || v.get_view("id") is .Some { return .None }
+        s.stage = 2
+        return .Some(Call { method: READY })
+    }
+    let id = identifier(v)
+    if id == "" || s.ids.len() >= 16384 { return .None }
+    for item in s.ids { if item == id { return .None } }
+    s.ids.push(id.clone())
+    if method == "initialize" && s.stage == 0 {
+        let info = get(params, "clientInfo")
+        if string(params, "protocolVersion") != VERSION || !get(params, "capabilities").is_object() ||
+            string(info, "name") == "" || string(info, "version") == "" { return .None }
+        return .Some(Call { method: INIT, id })
+    }
+    if s.stage != 2 { return .None }
+    if method != "tools/call" {
+        s.repeat = 0
+        s.previous = ""
+        if method == "ping" { return .Some(Call { method: PING, id }) }
+        if method == "tools/list" && params.get_view("cursor") is .None { return .Some(Call { method: LIST, id }) }
+        return .None
+    }
+    let name = string(params, "name")
+    if name == "" || (params.get_view("arguments") is .Some && !get(params, "arguments").is_object()) { return .None }
+    let .Ok(jsonrpc.Message.Request { request: rpc }) = try jsonrpc.parse_message_bytes(frame) else { return .None }
+    let .Some(raw) = rpc.params else { return .None }
+    for i in 0u64..s.names.len() {
+        if name == s.names[i] {
+            s.repeat = if raw == s.previous { s.repeat + 1 } else { 1 }
+            s.previous = raw.clone()
+            let label = if safe(s.names[i]) { s.names[i].clone() } else { "unknown_tool" }
+            return .Some(Call { method: CALL, id, slot: i.to_i64() + 1, label, repeat: s.repeat })
+        }
+    }
+    .None
+}
+
+// 1 success, 2 tool error, 3 RPC error. Invalid replies never reach stdout.
+pub fn response(mut s: Session, c: Call, frame: [u8]) -> Option<i64> {
+    let .Some(v) = parse(frame) else { return .None }
+    if c.id == "" || identifier(v) != c.id || v.get_view("method") is .Some { return .None }
+    if v.get_view("error") is .Some { return .Some(3) }
+    let result = get(v, "result")
+    if !result.is_object() { return .None }
+    if c.method == INIT {
+        let info = get(result, "serverInfo")
+        if string(result, "protocolVersion") != VERSION || string(info,"name") == "" || string(info,"version") == "" ||
+            !get(get(result, "capabilities"), "tools").is_object() { return .None }
+        s.stage = 1
+    }
+    if c.method == LIST {
+        if result.get_view("nextCursor") is .Some { return .None }
+        let tools = get(result, "tools")
+        if !tools.is_array() || tools.len() > 256 { return .None }
+        let names: Vec<str> = []
+        for i in 0u64..tools.len() {
+            let .Ok(tool) = try tools.at(i) else { return .None }
+            let name = string(tool, "name")
+            if name == "" || string(get(tool, "inputSchema"), "type") != "object" { return .None }
+            for item in names { if item == name { return .None } }
+            names.push(move name)
+        }
+        if s.names.len() > 0 && s.names != names { return .None }
+        s.names = move names
+    }
+    if c.method == CALL {
+        let content = get(result, "content")
+        if !content.is_array() { return .None }
+        for i in 0u64..content.len() {
+            let .Ok(item) = try content.at(i) else { return .None }
+            if string(item, "type") != "text" || !get(item, "text").is_str() { return .None }
+        }
+        if result.get_view("isError") is .Some {
+            let .Some(err) = get(result, "isError").as_bool() else { return .None }
+            if err { return .Some(2) }
+        }
+    }
+    .Some(1)
+}
+
+pub fn session() -> Session { Session {} }
+pub fn reply_id(c: Call) -> str { c.id.clone() }

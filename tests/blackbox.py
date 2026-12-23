@@ -86,6 +86,9 @@ def transcript(mode):
         check(first == replay(home), "unstable replay")
         for name in (PUBLIC, TOOLS[1], "unknown_tool"):
             check(name.encode() in first, "missing tool projection")
+        check(b"possible loop x3" in first, "repeat count")
+        result = {"ok": b"= ready", "tool_error": b"! tool error", "rpc_error": b"! RPC error"}[mode]
+        check(PUBLIC.encode() + b" [slot 1]    " + result in first, "result class")
         print("PASS transcript", mode)
 
 
@@ -98,7 +101,17 @@ def malformed():
         valid.replace(b'"query":', b'"qu\\u0065ry":false,"query":'),
         valid.replace(b'"id":9', b'"id":null'), valid.replace(b'"id":9', b'"id":1.5'),
         valid.replace(b'"id":9', b'"id":01'), valid.replace(ARG.encode(), b"\xff"),
+        valid.replace(ARG.encode(), b"A" * (1048578 - len(valid) + len(ARG))),
         valid.replace(ARG.encode(), b"A" * 1048576),
+        valid.replace(b'"id":9', b'"id":"' + b"a" * 129 + b'"'),
+        valid.replace(b'"id":9', b'"id":9,"result":{}'),
+        valid.replace(b'"arguments":', b'"task":{},"arguments":'),
+        valid.replace(b'"query":', b'"deep":' + b'[' * 33 + b'0' + b']' * 33 + b',"query":'),
+        encode(rpc("notifications/initialized")),
+        encode(rpc("tools/call", 8, name="undiscovered", arguments={})),
+        encode(rpc("tools/call", 8, name=PUBLIC, arguments=[])),
+        encode(rpc("tools/list", 8, cursor="page")),
+        encode(rpc("other", 8)),
     ]
     for bad in cases:
         with tempfile.TemporaryDirectory() as root:
@@ -106,6 +119,31 @@ def malformed():
     with tempfile.TemporaryDirectory() as root:
         check(record(Path(root), "mismatch", prefix + valid, False) == expected, "wrong ID type")
     print("PASS malformed", len(cases), "and mismatched reply")
+
+
+def framing():
+    # Put the multi-byte scalar at a read boundary, then hit the exact line limit.
+    valid = encode(call(9))
+    data = b"".join(map(encode, START))
+    large = valid.replace(ARG.encode(), b"B" * (1048577 - len(valid) + len(ARG)))
+    check(len(large) == 1048577, "bad limit fixture")
+    with tempfile.TemporaryDirectory() as root:
+        stream = (data + large).replace(b"\n", b"\r\n")
+        expected = b"".join(encode(r) for f in START + [call(9)] if (r := reply(f, "ok")) is not None)
+        check(record(Path(root), "ok", stream, True) == expected, "CRLF or frame limit")
+    with tempfile.TemporaryDirectory() as root:
+        with subprocess.Popen([APP, "record", "--", sys.executable, "-IB", PEER, "split"],
+                              env={"HOME": root}, cwd=root, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            raw = data + valid
+            at = raw.index("é".encode()) + 1
+            proc.stdin.write(raw[:at])
+            proc.stdin.flush()
+            time.sleep(0.04)
+            actual, err = proc.communicate(raw[at:], timeout=15)
+            check(proc.returncode == 0 and actual == expected, "split UTF8/reply")
+            private(Path(root), err)
+    print("PASS exact 1 MiB, CRLF, split UTF-8 request and fragmented replies")
 
 
 def crash():
@@ -159,4 +197,5 @@ if __name__ == "__main__":
     for behavior in ("ok", "rpc_error", "tool_error"):
         transcript(behavior)
     malformed()
+    framing()
     crash()

@@ -1,0 +1,188 @@
+namespace store
+
+pub linear struct Tape {
+    priv db: bsqlite.Database,
+    pub run: i64,
+    priv head: str = "",
+    priv seq: i64 = 0,
+    priv guard: kernel.State = kernel.State {},
+    priv owned: bool,
+    priv timing: bool,
+}
+
+pub struct Event {
+    pub method: i64,
+    pub slot: i64 = 0,
+    pub label: str = "",
+    pub repeats: i64 = 0,
+}
+
+fn num(rows: bsqlite.RowSet, i: u64, j: u64) -> i64 fails { bsqlite.Error } {
+    let .Some(v) = rows.cell(i, j) else { fail bsqlite.Error.Corrupt }
+    let .Some(n) = v.as_i64() else { fail bsqlite.Error.Corrupt }
+    n
+}
+
+fn txt(rows: bsqlite.RowSet, i: u64, j: u64) -> str fails { bsqlite.Error } {
+    let .Some(v) = rows.cell(i, j) else { fail bsqlite.Error.Corrupt }
+    let .Some(s) = v.as_str() else { fail bsqlite.Error.Corrupt }
+    s
+}
+
+fn path(create: bool) -> str needs { std.sys.Fs, std.sys.Env } fails { bsqlite.Error } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.starts_with("/") || home == "/" { fail bsqlite.Error.Usage }
+    let dir = "${home}/.turnreel"
+    if create && !(std.sys.Fs.exists(dir) ?? true) {
+        if (try std.sys.Fs.create_dir_mode(dir, 448)) is .Err { fail bsqlite.Error.Io }
+    }
+    let .Ok(d) = try std.sys.Fs.lstat(dir) else { fail bsqlite.Error.Io }
+    if !(d.kind is .Dir) || (d.mode & 511) != 448 { fail bsqlite.Error.Usage }
+    let file = "${dir}/tape.db"
+    let suffixes: Vec<str> = ["", "-wal", "-shm", "-journal"]
+    for ext in suffixes {
+        match (try std.sys.Fs.lstat("${file}${ext}")) {
+            .Ok(st) => if !(st.kind is .File) || (st.mode & 63) != 0 { fail bsqlite.Error.Usage },
+            .Err(e) => if !(e.kind is .NotFound) { fail bsqlite.Error.Io },
+        }
+    }
+    file
+}
+
+// PRAGMAs use the prepared statement API. Database.query accepts SELECT.
+fn finish_pragma(move st: bsqlite.Statement, mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    match bsqlite.Statement.finish(move st, mut db) {
+        .Closed => (),
+        .Failed(e) => fail e,
+        .WrongOwner(other) => {
+            // Unreachable by construction. Never lose the linear statement.
+            finish_pragma(move other, mut db)?
+        },
+    }
+}
+
+fn pragma(mut db: bsqlite.Database, sql: str) -> bsqlite.OwnedVal needs { std.sys.Fs } fails { bsqlite.Error } {
+    let st = db.prepare(sql)?
+    let read = try {
+        if !(st.step(mut db)? is .Row) { fail bsqlite.Error.Usage }
+        let value = st.column(0)?.to_owned()
+        if !(st.step(mut db)? is .Done) { fail bsqlite.Error.Usage }
+        value
+    }
+    finish_pragma(move st, mut db)?
+    match read { .Ok(v) => v, .Err(e) => fail e }
+}
+
+fn configure(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON")?
+    if (pragma(mut db,"PRAGMA journal_mode")?.as_str() ?? "") != "wal" ||
+        (pragma(mut db,"PRAGMA synchronous")?.as_i64() ?? -1) != 2 ||
+        (pragma(mut db,"PRAGMA foreign_keys")?.as_i64() ?? -1) != 1 { fail bsqlite.Error.Unsupported }
+}
+
+// Probe the effective creation mode with an empty, exclusive sibling.
+// Reject a permissive mask before opening the tape or launching a child.
+fn private_creation(file: str) needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error } {
+    let .Ok(random) = try std.sys.Random.bytes(16) else { fail bsqlite.Error.Io }
+    let check = "${file}.mode-${std.enc.hex_32(std.crypto.sha256(random))}"
+    let .Ok(fd) = try std.sys.Fs.open(check, .CreateNew) else { fail bsqlite.Error.Io }
+    let stat = try std.sys.Fs.stat_fd(fd)
+    let closed = try std.sys.Fs.close(move fd)
+    if (try std.sys.Fs.remove(check)) is .Err || closed is .Err { fail bsqlite.Error.Io }
+    let .Ok(st) = stat else { fail bsqlite.Error.Io }
+    if (st.mode & 511) != 384 { fail bsqlite.Error.Usage }
+}
+
+pub fn start(owned: bool, timing: bool) -> Tape needs { std.sys.Fs, std.sys.Random, std.sys.Env } fails { bsqlite.Error } {
+    let .Ok(key) = try std.crypto.SipKey.random() else { fail bsqlite.Error.Io }
+    let file = path(true)?
+    private_creation(file)?
+    let db = bsqlite.Database.open_rw_with_key(file, key)?
+    errdefer bsqlite.Database.close(move db)
+    configure(mut db)?
+    let _ = db.exec("BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY, owned INTEGER NOT NULL, version INTEGER NOT NULL, head TEXT NOT NULL); CREATE TABLE IF NOT EXISTS grants(run INTEGER PRIMARY KEY REFERENCES runs(id), revision INTEGER, slot INTEGER, generation INTEGER, spent INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS events(run INTEGER REFERENCES runs(id), seq INTEGER, phase INTEGER, method INTEGER, slot INTEGER, label TEXT, repeats INTEGER, prior TEXT, node TEXT, PRIMARY KEY(run,seq,phase))")?
+    let _ = path(false)?
+    let run = num(db.query("SELECT COALESCE(MAX(id),0)+1 FROM runs")?, 0, 0)?
+    let _ = db.exec_params("INSERT INTO runs VALUES(?,?,1,'')", [.Int(run), .bool(owned)])?
+    if owned { let _ = db.exec_params("INSERT INTO grants VALUES(?,7,1,1,0)", [.Int(run)])? }
+    let _ = db.exec("COMMIT")?
+    Tape { db: move db, run, owned, timing }
+}
+
+pub fn close(move t: Tape) needs { std.sys.Fs } { let Tape { db, .. } = move t; bsqlite.Database.close(move db) }
+
+fn digest(prev: str, seq: i64, phase: i64, ev: Event) -> str {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("turnreel-v1")
+    bytes.push_u64_be(prev.len())
+    bytes.push_str(prev)
+    bytes.push_u64_be(seq.to_u64())
+    bytes.push_u64_be(phase.to_u64())
+    bytes.push_u64_be(ev.method.to_u64())
+    bytes.push_u64_be(ev.slot.to_u64())
+    bytes.push_u64_be(ev.label.len())
+    bytes.push_str(ev.label)
+    bytes.push_u64_be(ev.repeats.to_u64())
+    std.enc.hex_32(std.crypto.sha256(bytes.view_of()))
+}
+
+// All failure paths stop this writer. Close rolls back uncommitted changes.
+// phase 0 intent, 1 result, 2 tool error, 3 RPC error, 4 denial, 5 unknown.
+fn append(mut t: Tape, ev: Event, phase: i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { bsqlite.Error } {
+    if ev.label != "" && !wire.safe(ev.label) { fail bsqlite.Error.Usage }
+    if phase == 0 || phase == 4 { t.seq += 1 }
+    let node = digest(t.head, t.seq, phase, ev)
+    if t.db.exec_params("INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?)",
+        [.Int(t.run), .Int(t.seq), .Int(phase), .Int(ev.method), .Int(ev.slot), .text(ev.label), .Int(ev.repeats), .text(t.head), .text(node)])? != 1 { fail bsqlite.Error.Corrupt }
+    if t.db.exec_params("UPDATE runs SET head=? WHERE id=? AND head=?", [.text(node), .Int(t.run), .text(t.head)])? != 1 { fail bsqlite.Error.Busy }
+    let before = std.sys.Clock.now()
+    let _ = t.db.exec("COMMIT")?
+    let elapsed = std.sys.Clock.now() - before
+    if t.timing {
+        if (try std.sys.Stdio.write_out("commit_ns ${phase} ${elapsed}\n")) is .Err { fail bsqlite.Error.Io }
+    }
+    t.head = move node
+}
+
+fn advance(mut t: Tape, action: u64) -> kernel.Effect fails { bsqlite.Error } {
+    let .Some(c) = kernel.step(t.guard, action) else { fail bsqlite.Error.Usage }
+    t.guard = c.state
+    c.effect
+}
+
+// The fixture's only publish verb is method 8, revision 7, destination 1.
+// No argument from the wire supplies permission.
+pub fn reserve(mut t: Tape, ev: Event) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { bsqlite.Error } {
+    let _ = t.db.exec("BEGIN IMMEDIATE")?
+    if t.owned && ev.method == 8 {
+        let rows = t.db.query_params("SELECT revision,slot,generation,spent FROM grants WHERE run=?", [.Int(t.run)])?
+        let ok = kernel.binding(ev.label == "publish", ev.repeats == 0, ev.slot == 1 && num(rows,0,1)? == 1,
+            num(rows,0,0)? == 7, num(rows,0,2)? == 1, rows.len() == 1)
+        // A database row may veto a dispatch, never recreate a permit.
+        // Divergence from the live reducer is a hard stop.
+        let spent = num(rows,0,3)?
+        if spent < 0 || spent > t.seq || t.guard.spent != (spent != 0) ||
+            t.guard.intent != t.guard.spent { fail bsqlite.Error.Corrupt }
+        let act = if ok { kernel.CLAIM_A } else { kernel.INVALID }
+        let decision = advance(mut t, act)?
+        if decision is .Deny { append(mut t, ev, 4)?; return false }
+        if !(decision is .Reserve) || t.db.exec_params("UPDATE grants SET spent=? WHERE run=? AND revision=7 AND slot=1 AND generation=1 AND spent=0",
+            [.Int(t.seq+1),.Int(t.run)])? != 1 { fail bsqlite.Error.Busy }
+        append(mut t, ev, 0)?
+        let _ = advance(mut t, kernel.COMMIT)?
+        return advance(mut t, kernel.EMIT)? is .Dispatch
+    }
+    if (t.owned && ev.method != 6 && ev.method != 7) || (!t.owned && (ev.method < 1 || ev.method > 5)) { fail bsqlite.Error.Usage }
+    append(mut t, ev, 0)?
+    true
+}
+
+pub fn finish(mut t: Tape, ev: Event, result: i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { bsqlite.Error } {
+    let guarded = t.owned && ev.method == 8
+    if guarded {
+        let _ = advance(mut t, if result == 5 { kernel.PARTIAL } else { kernel.ACK })?
+    }
+    let _ = t.db.exec("BEGIN IMMEDIATE")?
+    append(mut t, ev, result)?
+    if guarded { let _ = advance(mut t, if result == 5 { kernel.REOPEN } else { kernel.SETTLE })? }
+}

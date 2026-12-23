@@ -1,0 +1,96 @@
+namespace relay
+
+const HELLO: str = "{\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"id\":1,\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"turnreel\",\"version\":\"1\"}}}\n"
+const READY: str = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"
+const LIST: str = "{\"jsonrpc\":\"2.0\",\"method\":\"tools/list\",\"id\":2}\n"
+const INSPECT: str = "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":3,\"params\":{\"name\":\"inspect\",\"arguments\":{}}}\n"
+const PREPARE: str = "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":4,\"params\":{\"name\":\"prepare\",\"arguments\":{\"revision\":7}}}\n"
+const PUBLISH: str = "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":5,\"params\":{\"name\":\"publish\",\"arguments\":{\"revision\":7,\"slot\":1}}}\n"
+const RETRY: str = "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":6,\"params\":{\"name\":\"publish\",\"arguments\":{\"revision\":7,\"slot\":1}}}\n"
+const WELCOME: str = "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"turnreel\",\"version\":\"1\"}}"
+const CATALOG: str = "{\"tools\":[{\"name\":\"inspect\",\"inputSchema\":{\"type\":\"object\"}},{\"name\":\"prepare\",\"inputSchema\":{\"type\":\"object\"}},{\"name\":\"publish\",\"inputSchema\":{\"type\":\"object\"}}]}"
+const OK: str = "{\"content\":[{\"type\":\"text\",\"text\":\"ready\"}]}"
+
+// The fixture has no filesystem or process authority. Exit 42 is an
+// independent observation that the exact synthetic publish reached stdin.
+pub fn fixture() -> u8 needs { std.sys.Stdio } {
+    let input = Input {}
+    let s = wire.session()
+    loop {
+        let .Some(frame) = line(mut input) else { return 1 }
+        if frame == "" { return 0 }
+        let .Some(c) = wire.request(mut s, frame) else { return 1 }
+        if c.method == wire.READY { continue }
+        let result = if c.method == wire.INIT { WELCOME }
+            else if c.method == wire.LIST { CATALOG }
+            else if c.method == wire.PING { "{}" }
+            else if frame == INSPECT || frame == PREPARE { OK }
+            else if frame == PUBLISH || frame == RETRY { return 42 }
+            else { return 1 }
+        let raw = "{\"jsonrpc\":\"2.0\",\"id\":${wire.reply_id(c)},\"result\":${result}}\n"
+        if (wire.response(mut s, c, raw) ?? 0) != 1 { return 1 }
+        if (try std.sys.Stdio.write_out(raw)) is .Err { return 1 }
+    }
+}
+
+fn exchange(mut child: std.sys.PipeChild, mut s: wire.Session, raw: str) -> bool needs { std.sys.Process, std.sys.Clock } {
+    let .Some(c) = wire.request(mut s, raw) else { return false }
+    if (try child.write_all(raw)) is .Err { return false }
+    if c.method == wire.READY { return true }
+    let .Some(result) = reply(mut child) else { return false }
+    (wire.response(mut s, c, result) ?? 0) == 1
+}
+
+fn attempt(mut t: store.Tape, mut child: std.sys.PipeChild, retry: bool) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let s = wire.session()
+    for frame in [HELLO, READY, LIST] {
+        if !exchange(mut child, mut s, frame) { return false }
+    }
+    if !retry {
+        for method in 6i64..8i64 {
+            let ev = store.Event { method }
+            if !(store.reserve(mut t, ev) ?? false) { return false }
+            if !exchange(mut child, mut s, if method == 6 { INSPECT } else { PREPARE }) { return false }
+            if (try store.finish(mut t, ev, 1)) is .Err { return false }
+        }
+    }
+    // The request comes from a closed dictionary. The second connection
+    // changes only the RPC ID. Both go through the same reservation.
+    let raw = if retry { RETRY } else { PUBLISH }
+    let .Some(c) = wire.request(mut s, raw) else { return false }
+    if c.method != wire.CALL || c.label != "publish" { return false }
+    let ev = store.Event { method: 8, slot: 1, label: "publish" }
+    let .Ok(allowed) = try store.reserve(mut t, ev) else { return false }
+    if !allowed {
+        child.close_stdin()
+        return retry && (reply(mut child) ?? "bad") == ""
+    }
+    if (try child.write_all(raw)) is .Err { return false }
+    if (reply(mut child) ?? "bad") != "" { return false }
+    if (try store.finish(mut t, ev, 5)) is .Err { return false }
+    !retry
+}
+
+fn demo_run(program: str) -> i64 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
+    let .Ok(t) = try store.start(true, false) else { return 0 }
+    defer store.close(move t)
+    for retry in [false, true] {
+        let .Ok(child) = try launch(program, ["fixture"]) else { return 0 }
+        if !attempt(mut t, mut child, retry) {
+            std.sys.PipeChild.abort(move child)
+            return 0
+        }
+        if !exited(move child, if retry { 0 } else { 42 }) { return 0 }
+    }
+    t.run
+}
+
+pub fn demo() -> bool needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
+    let .Some(bytes) = std.sys.Env.arg0_bytes() else { return false }
+    let .Ok(program) = try bytes.to_str() else { return false }
+    if !program.starts_with("/") && !program.starts_with("./") { return false }
+    let run = demo_run(program)
+    if run <= 0 { return false }
+    let .Ok(out) = try store.replay(run) else { return false }
+    (try std.sys.Stdio.write_out("${out}  fixture observed 1 publish across 2 connections\n")) is .Ok
+}

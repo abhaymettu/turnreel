@@ -1,0 +1,94 @@
+namespace store
+
+fn describe(e: Event, phase: i64) -> str {
+    let word = match e.method {
+        1 => "initialize", 2 => "initialized", 3 => "tools/list", 5 => "ping",
+        6 => "inspect   preview A", 7 => "prepare   revision 7", 8 => "publish   revision 7",
+        _ => "${e.label} [slot ${e.slot}]",
+    }
+    let mark = match phase {
+        1 => "= ready", 2 => "! tool error", 3 => "! RPC error", 4 => "x blocked   already spent",
+        _ => if e.method == 8 { "? outcome unknown   grant spent" } else { "? outcome unknown" },
+    }
+    let warning = if e.repeats >= 3 { "   possible loop x${e.repeats}" } else { "" }
+    "${word}    ${mark}${warning}"
+}
+
+fn read_event(rows: bsqlite.RowSet, i: u64) -> Event fails { bsqlite.Error } {
+    let e = Event { method: num(rows,i,2)?, slot: num(rows,i,3)?, label: txt(rows,i,4)?, repeats: num(rows,i,5)? }
+    if e.method < 1 || e.method > 8 || e.slot < 0 || e.slot > 256 || e.repeats < 0 || (e.label != "" && !wire.safe(e.label)) { fail bsqlite.Error.Corrupt }
+    e
+}
+
+pub fn replay(wanted: i64) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Env } fails { bsqlite.Error } {
+    let .Ok(key) = try std.crypto.SipKey.random() else { fail bsqlite.Error.Io }
+    let db = bsqlite.Database.open_with_key(path(false)?, key)?
+    defer bsqlite.Database.close(move db)
+    let run = if wanted == 0 { num(db.query("SELECT MAX(id) FROM runs")?,0,0)? } else { wanted }
+    let meta = db.query_params("SELECT version,head,owned FROM runs WHERE id=?", [.Int(run)])?
+    if num(meta,0,0)? != 1 { fail bsqlite.Error.Unsupported }
+    let mode = num(meta,0,2)?
+    if mode != 0 && mode != 1 { fail bsqlite.Error.Corrupt }
+    let owned = mode == 1
+    let rows = db.query_params("SELECT seq,phase,method,slot,label,repeats,prior,node FROM events WHERE run=? ORDER BY seq,phase", [.Int(run)])?
+    let head = ""
+    let last = 0i64
+    let consumed = 0i64
+    let pending = false
+    let prior = Event { method: 0 }
+    let out = if owned { "fixture  run ${run}\n" } else { "metadata  run ${run}  payloads unavailable  cost unknown\n" }
+    for i in 0u64..rows.len() {
+        let seq = num(rows,i,0)?
+        let phase = num(rows,i,1)?
+        let ev = read_event(rows,i)?
+        if seq <= 0 || phase < 0 || phase > 5 || (ev.method >= 6) != owned || txt(rows,i,6)? != head { fail bsqlite.Error.Corrupt }
+        if ev.method == 8 {
+            if ev.slot != 1 || ev.label != "publish" || ev.repeats != 0 { fail bsqlite.Error.Corrupt }
+        } else if ev.method == 4 {
+            if ev.slot < 1 || ev.label == "" || ev.repeats < 1 { fail bsqlite.Error.Corrupt }
+        } else if ev.slot != 0 || ev.label != "" || ev.repeats != 0 { fail bsqlite.Error.Corrupt }
+        let next = digest(head, seq, phase, ev)
+        if txt(rows,i,7)? != next { fail bsqlite.Error.Corrupt }
+        head = move next
+        if phase == 0 || phase == 4 {
+            if pending || seq != last + 1 { fail bsqlite.Error.Corrupt }
+            last = seq
+            if phase == 4 && (ev.method != 8 || consumed == 0) { fail bsqlite.Error.Corrupt }
+            if phase == 0 {
+                if ev.method == 8 {
+                    if consumed != 0 { fail bsqlite.Error.Corrupt }
+                    consumed = seq
+                }
+                pending = true
+                prior = ev.clone()
+                continue
+            }
+        } else {
+            if !pending || last != seq || prior.method != ev.method || prior.slot != ev.slot ||
+                prior.label != ev.label || prior.repeats != ev.repeats { fail bsqlite.Error.Corrupt }
+            pending = false
+        }
+        out.push("  ${seq}  ${describe(ev, phase)}\n")
+    }
+    if pending { out.push("  ${last}  ${describe(prior, 5)}\n") }
+    if head != txt(meta,0,1)? { fail bsqlite.Error.Corrupt }
+    let grants = db.query_params("SELECT spent,revision,slot,generation FROM grants WHERE run=?", [.Int(run)])?
+    if owned && (grants.len() != 1 || num(grants,0,0)? != consumed ||
+        num(grants,0,1)? != 7 || num(grants,0,2)? != 1 || num(grants,0,3)? != 1) { fail bsqlite.Error.Corrupt }
+    if !owned && grants.len() > 0 { fail bsqlite.Error.Corrupt }
+    out
+}
+
+pub fn baseline() -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { bsqlite.Error } {
+    let t = start(false, true)?
+    defer close(move t)
+    let full = pragma(mut t.db,"PRAGMA fullfsync")?.as_i64() ?? -1
+    let checkpoint = pragma(mut t.db,"PRAGMA wal_autocheckpoint")?.as_i64() ?? -1
+    if (try std.sys.Stdio.write_out("wal FULL foreign_keys=1 fullfsync=${full} autocheckpoint=${checkpoint}\n")) is .Err { fail bsqlite.Error.Io }
+    let ev = Event { method: 4, slot: 1, label: "inspect", repeats: 1 }
+    for _i in 0u64..100u64 {
+        if !reserve(mut t, ev)? { return false }
+        finish(mut t, ev, 1)?
+    }
+    true
+}

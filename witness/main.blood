@@ -1,0 +1,105 @@
+namespace witness
+
+@derive(Copy, Eq, Hash)
+struct Seen {
+    s: kernel.State = kernel.State {},
+    sends: u64 = 0,
+    denied: bool = false,
+    old_loss: bool = false,
+    new_loss: bool = false,
+    recovered: bool = false,
+    bad: bool = false,
+}
+
+@derive(Copy)
+struct Guard { mutant: bool }
+
+fn transition(m: Guard, before: Seen, a: u64) -> Option<Seen> {
+    let .Some(c) = kernel.step(before.s, a) else { return .None }
+    let n = before
+    n.s = c.state
+    if a == kernel.REOPEN {
+        n.recovered = before.s.spent
+        // Test-only mutant incorrectly refunds a lost publish.
+        if m.mutant && before.s.spent && !before.s.settled {
+            n.s.spent = false
+            n.s.intent = false
+        }
+    }
+    if c.effect is .Dispatch {
+        n.sends += 1
+        n.bad = before.s.branch || !before.s.intent || !before.s.spent || before.s.owner == 0 || a != kernel.EMIT
+    }
+    if c.effect is .Deny && before.s.spent && (a == 1 || a == 2) { n.denied = true }
+    if c.effect is .Reserve && (before.s.branch || a == kernel.INVALID) { n.bad = true }
+    if a == kernel.LOST_OLD { n.old_loss = true }
+    if a == kernel.LOST_NEW { n.new_loss = true }
+    .Some(n)
+}
+
+impl verify.Model<Seen, u64> for Guard {
+    fn init(_m: Self, mut out: Vec<Seen>) { out.push(Seen {}) }
+    fn actions(m: Self, s: Seen, mut out: Vec<u64>) {
+        for a in 1u64..16u64 {
+            if transition(m, s, a) is .Some { out.push(a) }
+        }
+    }
+    fn step(m: Self, s: Seen, a: u64) -> Option<Seen> { transition(m, s, a) }
+    fn check(_m: Self, s: Seen, mut broken: Vec<verify.FailureId>) {
+        if s.sends > 1 { broken.push(verify.FailureId.invariant("publish", .Custom("one_shot"))) }
+        if s.bad || s.s.spent != s.s.intent || (s.s.settled && !s.s.intent) {
+            broken.push(verify.FailureId.invariant("publish", .Custom("prefix")))
+        }
+    }
+}
+
+fn replay(token: str) -> bool {
+    if token.len() > 1024 { return false }
+    let decoded: Option<std.tape.Replay> = try std.tape.decode_token(token)
+    let .Some(r) = decoded else { return false }
+    if r.suite != "turnreel-trace-v1" || r.seed != 1 || r.draws.len() != 10 || r.draws[0] != 1 || r.draws[1] != 0 { return false }
+    let s = Seen {}
+    for i in 2u64..r.draws.len() {
+        let .Some(n) = transition(Guard { mutant: true }, s, r.draws[i]) else { return false }
+        if n.bad || (n.sends > 1 && i != 9) { return false }
+        s = n
+    }
+    s.sends == 2 && std.tape.replay_token(r.suite, r.seed, r.draws) == token
+}
+
+fn prove() -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for i in 0u64..64u64 {
+        if kernel.binding(i & 1 != 0, i & 2 != 0, i & 4 != 0, i & 8 != 0, i & 16 != 0, i & 32 != 0) != (i == 63) { return false }
+    }
+    let good = verify.spec<Guard, Seen, u64>(Guard { mutant: false }).try_explore(.{ name: "turnreel" })
+    let verify.Proof.Proved { stats: verify.ProofStats.Graph { states, edges, depth, .. } } = good.verdict else { return false }
+    if !good.space.is_exhausted() { return false }
+    let covered = 0u64
+    for i in 0u64..states {
+        let .Some(v) = good.space.get_cloned(i) else { return false }
+        if v.sends == 1 && v.s.settled { covered = covered | 1 }
+        if v.recovered && v.denied { covered = covered | 2 }
+        if v.new_loss { covered = covered | 4 }
+        if v.old_loss { covered = covered | 8 }
+        if v.s.owner == 2 && v.sends == 1 { covered = covered | 16 }
+    }
+    if covered != 31 { return false }
+    std.sys.Stdio.write_out("Proof.Proved exhausted=true states=${states} edges=${edges} depth=${depth} bindings=64 coverage=31\n")?
+    let bad = verify.spec<Guard, Seen, u64>(Guard { mutant: true }).try_explore(.{ name: "turnreel" })
+    let verify.Proof.Violated { id, witness: verify.Witness.Trace { steps, root }, .. } = bad.verdict else { return false }
+    if id.op != "publish" || id.kind != verify.FailureKind.Custom("one_shot") || steps.len() != 8 { return false }
+    let codes: Vec<u64> = [1, root ?? 0]
+    for a in steps { codes.push(a) }
+    let token = std.tape.replay_token("turnreel-trace-v1", 1, codes)
+    if !replay(token) { return false }
+    std.sys.Stdio.write_out("mutant=refund failure=one_shot shortest=8 steps=${steps} turnreel-trace-v1 ${token}\n")?
+    true
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env, std.sys.Process } {
+    let args = std.os.args()
+    if args.len() == 2 && args[0] == "replay" {
+        if replay(args[1]) { return }
+    } else if args.len() == 0 && (prove() ?? false) { return }
+    std.sys.Process.exit(1)
+}

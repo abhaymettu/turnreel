@@ -1,0 +1,10 @@
+Package {
+    name: "relay"
+    src: "."
+    caps: [.Clock, .Fs, .Stdio, .Random, .Env, .Process]
+    deps: [
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio, .Random, .Env] }
+        Dep { name: "wire" }
+        Dep { name: "kernel" }
+    ]
+}

@@ -1,0 +1,9 @@
+Package {
+    name: "app"
+    src: "."
+    caps: [.Clock, .Fs, .Stdio, .Random, .Env, .Process]
+    deps: [
+        Dep { name: "relay", caps: [.Clock, .Fs, .Stdio, .Random, .Env, .Process] }
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio, .Random, .Env] }
+    ]
+}

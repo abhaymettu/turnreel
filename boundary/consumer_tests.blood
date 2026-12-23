@@ -1,0 +1,13 @@
+namespace boundary
+
+test "production parser, projection and guard without providers" {
+    let s = wire.session()
+    let raw = "{\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"id\":1,\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"1\"}}}"
+    let .Some(c) = wire.request(mut s, raw) else { assert false; return }
+    assert wire.reply_id(c) == "1"
+    assert wire.response(mut s, c, "{}") is .None
+    assert wire.safe("a.b:Z/_-0")
+    assert !wire.safe("a b")
+    assert kernel.binding(true,true,true,true,true,true)
+    assert kernel.step(kernel.State {},kernel.CLAIM_A) is .Some
+}

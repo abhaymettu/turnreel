@@ -1,0 +1,10 @@
+Package {
+    name: "store"
+    src: "."
+    caps: [.Clock, .Fs, .Stdio, .Random, .Env]
+    deps: [
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "wire" }
+        Dep { name: "kernel" }
+    ]
+}
